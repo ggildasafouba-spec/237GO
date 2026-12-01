@@ -71,6 +71,7 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
     cancelRide,
     acceptOffer,
     declineOffer,
+    boostRide,
     confirmArrival,
     openDispute,
     clearRide,
@@ -160,6 +161,32 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
   }, [rideStatus]);
 
   const [confirming, setConfirming] = useState(false);
+
+  // « Booster » : ajouter quelques francs pour attirer un chauffeur plus vite
+  const [boostBusy, setBoostBusy] = useState(false);
+  const [boostNote, setBoostNote] = useState<string | null>(null);
+
+  const handleBoost = async (amount: number) => {
+    if (!currentRide || boostBusy) return;
+    setBoostBusy(true);
+    setBoostNote(null);
+    try {
+      const price = await boostRide(currentRide.id, amount);
+      setBoostNote(`🚀 Votre proposition passe à ${price.toLocaleString()} F. Les chauffeurs proches sont prévenus.`);
+    } catch (error: any) {
+      const message: string = error?.response?.data?.message || 'Impossible de booster pour le moment. Réessayez.';
+      if (error?.response?.status === 402) {
+        Alert.alert('Solde insuffisant 💰', message, [
+          { text: 'Plus tard', style: 'cancel' },
+          { text: 'Recharger', onPress: () => navigation.navigate('Wallet') },
+        ]);
+      } else {
+        Alert.alert('Boost impossible', message);
+      }
+    } finally {
+      setBoostBusy(false);
+    }
+  };
 
   // Négociation : le passager choisit (ou refuse) l'offre d'un chauffeur
   const [offerBusy, setOfferBusy] = useState<string | null>(null);
@@ -791,6 +818,27 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
           </Text>
         )}
 
+        {/* Booster : pas de chauffeur ? On ajoute quelques francs pour attirer les chauffeurs proches */}
+        <View style={styles.boostBox}>
+          <Text style={styles.boostTitle}>🚀 Pas de chauffeur ? Boostez votre prix</Text>
+          <Text style={styles.boostHint}>Ajoutez un montant : les chauffeurs proches sont prévenus tout de suite.</Text>
+          <View style={styles.boostRow}>
+            {[100, 200, 500].map((amount) => (
+              <TouchableOpacity
+                key={amount}
+                style={[styles.boostChip, boostBusy && styles.buttonDisabled]}
+                onPress={() => handleBoost(amount)}
+                disabled={boostBusy}
+                accessibilityRole="button"
+                accessibilityLabel={`Ajouter ${amount} francs à ma proposition`}
+              >
+                <Text style={styles.boostChipText}>+{amount} F</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          {boostNote && <Text style={styles.boostNote}>{boostNote}</Text>}
+        </View>
+
         {/* Offres des chauffeurs (négociation) : le passager choisit le chauffeur et le prix */}
         {offers.length > 0 && (
           <View style={styles.offersBox}>
@@ -1039,6 +1087,30 @@ const styles = StyleSheet.create({
     color: colors.text,
     marginTop: spacing.sm,
   },
+  boostBox: {
+    alignSelf: 'stretch',
+    marginTop: spacing.lg,
+    backgroundColor: '#FFF8E1',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#FFE082',
+    padding: spacing.md,
+  },
+  boostTitle: { fontSize: typography.sm, fontWeight: '800', color: colors.text },
+  boostHint: { fontSize: typography.xs, color: colors.textSecondary, marginTop: 2 },
+  boostRow: { flexDirection: 'row', marginTop: spacing.sm },
+  boostChip: {
+    flex: 1,
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: colors.primary,
+    borderRadius: 10,
+    paddingVertical: spacing.sm,
+    alignItems: 'center',
+    marginRight: spacing.sm,
+  },
+  boostChipText: { color: colors.primary, fontWeight: '800', fontSize: typography.sm },
+  boostNote: { fontSize: typography.xs, color: '#8D6E00', marginTop: spacing.sm, fontWeight: '600' },
   offersBox: {
     alignSelf: 'stretch',
     marginTop: spacing.lg,

@@ -29,6 +29,7 @@ import { setupSocketHandlers } from './socket';
 import { JWT_KEY, JWT_VERIFY_OPTIONS } from './lib/jwtSecret';
 import { isAllowedOrigin } from './lib/allowedOrigins';
 import { resumePendingDispatches } from './services/matching.service';
+import { startHotZoneAlerts } from './services/hotZoneAlerts.service';
 import { errorHandler } from './middleware/error.middleware';
 
 dotenv.config();
@@ -261,6 +262,9 @@ const PORT = process.env.PORT || 3000;
 httpServer.listen(PORT, () => {
   console.log(`🚀 237GO API démarrée sur le port ${PORT}`);
   console.log(`📍 Environnement: ${process.env.NODE_ENV || 'development'}`);
+
+  // Alertes aux chauffeurs libres quand des passagers attendent près d'eux (zones chaudes)
+  startHotZoneAlerts(io);
 
   // Relancer la recherche de chauffeurs pour les demandes restées en attente
   // (les timers d'élargissement du rayon sont perdus à chaque redémarrage).

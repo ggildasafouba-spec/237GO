@@ -11,6 +11,7 @@ interface Pricing {
   commissionPercent: number;
   peakCommissionPercent: number;
   peakWindows: { start: number; end: number }[];
+  hotZoneAlerts: boolean;
   loyaltyPointsPerXAF: number;
   bonusRechargeThreshold: number;
   bonusRechargePercent: number;
@@ -32,6 +33,7 @@ const DEFAULT_PRICING: Pricing = {
     { start: 6, end: 8 },
     { start: 16, end: 19 },
   ],
+  hotZoneAlerts: true,
   loyaltyPointsPerXAF: 100,
   bonusRechargeThreshold: 5000,
   bonusRechargePercent: 5,
@@ -248,6 +250,18 @@ export default function Settings() {
                 </span>
               </div>
             ))}
+            <div style={styles.fieldRow}>
+              <label style={styles.label}>Alerter les chauffeurs libres (zones chaudes)</label>
+              <input
+                type="checkbox"
+                checked={pricing.hotZoneAlerts}
+                onChange={(e) => setPricing({ ...pricing, hotZoneAlerts: e.target.checked })}
+              />
+            </div>
+            <p style={styles.example}>
+              Alertes : quand au moins 3 passagers attendent dans une zone qui manque de chauffeurs, les chauffeurs libres
+              proches reçoivent une notification (au plus une toutes les 30 minutes, jamais entre 22 h et 5 h).
+            </p>
             <p style={styles.example}>
               Heure du Cameroun. « 6 → 8 » veut dire de 6 h 00 à 7 h 59. Pendant ces plages, les courses acceptées par un
               chauffeur ont cette commission réduite (jamais plus haute que la commission normale). Pour désactiver, mets

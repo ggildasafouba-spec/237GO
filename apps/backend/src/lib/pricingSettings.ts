@@ -63,6 +63,8 @@ export interface PricingSettings {
   peakCommissionPercent: number;
   /** Heures de pointe (heure du Cameroun) : [start, end[ en heures entières, ex. 6 à 8 = 6h00-7h59. */
   peakWindows: PeakWindow[];
+  /** Alertes envoyées aux chauffeurs libres quand des passagers attendent près d'eux (zones chaudes). */
+  hotZoneAlerts: boolean;
   // Réglages affichés dans l'admin mais pas encore appliqués par le serveur :
   loyaltyPointsPerXAF: number;
   bonusRechargeThreshold: number;
@@ -84,6 +86,7 @@ export const DEFAULT_PRICING: PricingSettings = {
     { start: 6, end: 8 },
     { start: 16, end: 19 },
   ],
+  hotZoneAlerts: true,
   loyaltyPointsPerXAF: 100,
   bonusRechargeThreshold: 5000,
   bonusRechargePercent: 5,
@@ -101,6 +104,11 @@ function localClock(at: Date): { hour: number; minutes: number } {
 }
 
 export const peakWindowLabel = (w: PeakWindow): string => `${w.start}h–${w.end}h`;
+
+/** Heure locale (0-23) à Douala. */
+export function localHour(at: Date = new Date()): number {
+  return localClock(at).hour;
+}
 
 /** Sommes-nous dans une heure de pointe ? Indique aussi la fenêtre en cours ou la prochaine. */
 export function peakStatus(
@@ -240,6 +248,7 @@ function withDefaults(raw: unknown): PricingSettings {
     commissionPercent: Math.min(num(r.commissionPercent, DEFAULT_PRICING.commissionPercent), 50),
     peakCommissionPercent: Math.min(num(r.peakCommissionPercent, DEFAULT_PRICING.peakCommissionPercent), 50),
     peakWindows: Array.isArray(r.peakWindows) ? r.peakWindows.filter(isValidWindow) : DEFAULT_PRICING.peakWindows,
+    hotZoneAlerts: typeof r.hotZoneAlerts === 'boolean' ? r.hotZoneAlerts : DEFAULT_PRICING.hotZoneAlerts,
     loyaltyPointsPerXAF: num(r.loyaltyPointsPerXAF, DEFAULT_PRICING.loyaltyPointsPerXAF),
     bonusRechargeThreshold: num(r.bonusRechargeThreshold, DEFAULT_PRICING.bonusRechargeThreshold),
     bonusRechargePercent: num(r.bonusRechargePercent, DEFAULT_PRICING.bonusRechargePercent),
@@ -322,6 +331,11 @@ export function validatePricingInput(input: unknown): { value?: PricingSettings;
       return { error: 'Heures de pointe invalides : « de » entre 0 et 23, « à » entre 1 et 24, et « de » avant « à »' };
     }
     value.peakWindows = r.peakWindows.map((w: PeakWindow) => ({ start: w.start, end: w.end }));
+  }
+
+  if (r.hotZoneAlerts !== undefined && r.hotZoneAlerts !== null) {
+    if (typeof r.hotZoneAlerts !== 'boolean') return { error: 'Alertes des zones chaudes : valeur invalide' };
+    value.hotZoneAlerts = r.hotZoneAlerts;
   }
 
   // Prix aéroport : absent = valeur par défaut ; 0 = désactivé ; sinon entre 1 000 et 200 000 F

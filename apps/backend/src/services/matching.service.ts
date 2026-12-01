@@ -62,6 +62,11 @@ interface DispatchParams {
   io: Server;
   event: 'new_ride_request' | 'new_delivery_request';
   payload: Record<string, unknown>;
+  /**
+   * Relit la demande à chaque palier : les chauffeurs de plus en plus éloignés reçoivent ainsi
+   * le prix À JOUR (après un « Booster »), et rien n'est envoyé si la demande n'est plus en attente.
+   */
+  payloadLoader?: () => Promise<Record<string, unknown> | null>;
   vehicleType?: string; // course : filtre par type ; livraison : laisser vide
   pickupLat: number;
   pickupLng: number;
@@ -84,19 +89,21 @@ async function isStillPending(serviceType: 'ride' | 'delivery', serviceId: strin
  * Élargit automatiquement le rayon si personne n'accepte dans le délai imparti.
  */
 export async function dispatchToNearbyDrivers(params: DispatchParams) {
-  const { io, event, payload, vehicleType, pickupLat, pickupLng, serviceType, serviceId } = params;
+  const { io, event, payload, payloadLoader, vehicleType, pickupLat, pickupLng, serviceType, serviceId } = params;
 
   const steps = RADIUS_STEPS[vehicleType || 'DELIVERY'] || RADIUS_STEPS.DELIVERY;
   // Mémorise les chauffeurs déjà notifiés pour ne pas les re-notifier à chaque palier.
   const alreadyNotified = new Set<string>();
 
   const notifyAtRadius = async (radiusKm: number) => {
+    const current = payloadLoader ? await payloadLoader() : payload;
+    if (!current) return 0; // la demande n'est plus en attente
     const nearby = await findNearbyDrivers({ vehicleType, pickupLat, pickupLng, radiusKm });
     let count = 0;
     for (const d of nearby) {
       if (alreadyNotified.has(d.userId)) continue;
       alreadyNotified.add(d.userId);
-      io.to(`user:${d.userId}`).emit(event, { ...payload, distanceToPickup: Math.round(d.dist * 10) / 10 });
+      io.to(`user:${d.userId}`).emit(event, { ...current, distanceToPickup: Math.round(d.dist * 10) / 10 });
       count++;
     }
     return count;
@@ -187,6 +194,25 @@ export async function resumePendingDispatches(io: Server): Promise<number> {
   }
 
   return resumed;
+}
+
+/**
+ * « Booster » : le passager a augmenté son prix. On renvoie la demande, avec le nouveau prix,
+ * aux chauffeurs en ligne du bon type dans le 2e rayon de recherche (leur carte se met à jour,
+ * elle est identifiée par rideId), pour que la course trouve preneur plus vite.
+ */
+export async function renotifyBoostedRide(io: Server, ride: RideRow): Promise<number> {
+  const steps = RADIUS_STEPS[ride.vehicleType] || RADIUS_STEPS.CAR_ECONOMY;
+  const radiusKm = steps[Math.min(1, steps.length - 1)];
+  const nearby = await findNearbyDrivers({ vehicleType: ride.vehicleType, pickupLat: ride.pickupLat, pickupLng: ride.pickupLng, radiusKm });
+  for (const d of nearby) {
+    io.to(`user:${d.userId}`).emit('new_ride_request', {
+      ...rideRequestPayload(ride),
+      distanceToPickup: Math.round(d.dist * 10) / 10,
+      boosted: true,
+    });
+  }
+  return nearby.length;
 }
 
 // Contenu d'une demande de course / livraison envoyée aux chauffeurs (format unique)

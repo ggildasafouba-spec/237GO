@@ -68,6 +68,17 @@ interface PeakInfo {
   reduced: boolean;
 }
 
+// Alerte « forte demande près de vous » envoyée par le serveur
+interface ZoneAlert {
+  zone: string;
+  lat: number;
+  lng: number;
+  waiting: number;
+  drivers: number;
+  distanceKm: number | null;
+  peak: boolean;
+}
+
 interface SentOffer {
   price: number;
   at: number;
@@ -99,6 +110,14 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
   const [offerPrice, setOfferPrice] = useState('');
   const [sendingOffer, setSendingOffer] = useState(false);
   const [sentOffers, setSentOffers] = useState<Record<string, SentOffer>>({});
+  // Alerte « forte demande près de vous » : affichée en haut, disparaît seule au bout d'une minute
+  const [zoneAlert, setZoneAlert] = useState<ZoneAlert | null>(null);
+  useEffect(() => {
+    if (!zoneAlert) return;
+    const timer = setTimeout(() => setZoneAlert(null), 60000);
+    return () => clearTimeout(timer);
+  }, [zoneAlert]);
+
   // Où se placer : zones chaudes + heures de pointe (rafraîchi toutes les minutes)
   const [hotZones, setHotZones] = useState<{ peak: PeakInfo; zones: HotZone[] } | null>(null);
   useEffect(() => {
@@ -209,6 +228,20 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
       setSentOffers((prev) => (prev[d?.rideId] ? { ...prev, [d.rideId]: { ...prev[d.rideId], declined: true } } : prev));
     });
 
+    // Alerte du serveur : des passagers attendent près de moi, dans une zone qui manque de chauffeurs
+    socket.on('hot_zone_alert', (d: any) => {
+      Vibration.vibrate([0, 200, 100, 200]);
+      setZoneAlert({
+        zone: String(d?.zone || 'une zone proche'),
+        lat: Number(d?.lat),
+        lng: Number(d?.lng),
+        waiting: Number(d?.waiting) || 0,
+        drivers: Number(d?.drivers) || 0,
+        distanceKm: d?.distanceKm != null ? Number(d.distanceKm) : null,
+        peak: !!d?.peak,
+      });
+    });
+
     // Course annulée, ou un autre chauffeur a été choisi : la demande disparaît
     socket.on('ride_offer_closed', (d: any) => {
       setSentOffers((prev) => {
@@ -240,6 +273,7 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
       socket.off('ride_offer_accepted');
       socket.off('ride_offer_declined');
       socket.off('ride_offer_closed');
+      socket.off('hot_zone_alert');
       socket.off('driver:online_error');
       socket.off('connect', onReconnect);
     };
@@ -629,6 +663,33 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
         <Text style={styles.earningsTrips}>{earnings.trips} course(s)</Text>
       </View>
 
+      {/* Alerte du serveur : des passagers attendent près de vous */}
+      {zoneAlert && (
+        <View style={styles.zoneAlert}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.zoneAlertTitle}>📍 Forte demande à {zoneAlert.zone}</Text>
+            <Text style={styles.zoneAlertText}>
+              {zoneAlert.waiting} passager{zoneAlert.waiting > 1 ? 's attendent' : ' attend'} un chauffeur
+              {zoneAlert.drivers === 0 ? ', aucun chauffeur en ligne' : `, ${zoneAlert.drivers} chauffeur${zoneAlert.drivers > 1 ? 's' : ''} en ligne`}
+              {zoneAlert.distanceKm != null ? ` • à ${zoneAlert.distanceKm} km` : ''}
+              {zoneAlert.peak ? ' • commission réduite' : ''}
+            </Text>
+            {Number.isFinite(zoneAlert.lat) && Number.isFinite(zoneAlert.lng) && (
+              <TouchableOpacity
+                onPress={() => Linking.openURL(`https://maps.google.com/?q=${zoneAlert.lat},${zoneAlert.lng}`)}
+                accessibilityRole="button"
+                accessibilityLabel="Voir la zone sur la carte"
+              >
+                <Text style={styles.zoneAlertLink}>🗺️ Voir sur la carte</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+          <TouchableOpacity onPress={() => setZoneAlert(null)} accessibilityRole="button" accessibilityLabel="Fermer l'alerte">
+            <Text style={styles.zoneAlertClose}>✕</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {/* Heures de pointe : commission réduite, pour inciter à être disponible */}
       {hotZones?.peak.reduced && (
         <View style={[styles.peakBanner, hotZones.peak.active && styles.peakBannerActive]}>
@@ -679,6 +740,9 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
                       </Text>
                       {item.proposedPrice && item.proposedPrice < item.estimatedPrice && (
                         <Text style={styles.negotiatedTag}>Négocié</Text>
+                      )}
+                      {item.proposedPrice && item.proposedPrice > item.estimatedPrice && (
+                        <Text style={styles.boostedTag}>🚀 Boosté</Text>
                       )}
                     </View>
                     <View style={styles.requestActions}>
@@ -887,6 +951,13 @@ const styles = StyleSheet.create({
   acceptText: { color: colors.success, fontWeight: '700' },
   rejectButton: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#FFEBEE', justifyContent: 'center', alignItems: 'center' },
   rejectText: { color: colors.error, fontWeight: '700', fontSize: 18 },
+  boostedTag: { marginLeft: 8, backgroundColor: '#E8F5E9', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, fontSize: 10, fontWeight: '700', color: colors.primaryDark },
+  // Alerte zone chaude
+  zoneAlert: { flexDirection: 'row', backgroundColor: '#EDE7F6', borderWidth: 1, borderColor: '#B39DDB', borderRadius: 12, padding: spacing.md, marginBottom: spacing.md },
+  zoneAlertTitle: { fontSize: typography.sm, fontWeight: '800', color: colors.text },
+  zoneAlertText: { fontSize: typography.xs, color: colors.textSecondary, marginTop: 2, lineHeight: 18 },
+  zoneAlertLink: { fontSize: typography.xs, fontWeight: '700', color: colors.primary, marginTop: spacing.xs },
+  zoneAlertClose: { fontSize: typography.md, color: colors.textSecondary, paddingLeft: spacing.sm },
   // Heures de pointe et zones chaudes
   stateScroll: { flexGrow: 1 },
   stateBlock: { flex: 0, paddingVertical: spacing.lg },

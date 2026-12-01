@@ -82,6 +82,8 @@ interface RideState {
   cancelRide: (rideId: string) => Promise<void>;
   acceptOffer: (rideId: string, offerId: string) => Promise<void>;
   declineOffer: (rideId: string, offerId: string) => Promise<void>;
+  /** Augmente le prix proposé de « amount » francs ; renvoie le nouveau prix. */
+  boostRide: (rideId: string, amount: number) => Promise<number>;
   confirmArrival: (rideId: string) => Promise<string>;
   openDispute: (rideId: string, reason: string) => Promise<void>;
   listenToRideUpdates: () => void;
@@ -170,6 +172,18 @@ export const useRideStore = create<RideState>((set, get) => ({
           }
         : {}
     );
+  },
+
+  // « Booster » : le passager ajoute quelques francs pour attirer un chauffeur plus vite
+  boostRide: async (rideId, amount) => {
+    const response = await api.patch(`/rides/${rideId}/boost`, { amount });
+    const proposedPrice = Number(response.data?.data?.proposedPrice);
+    set((state) =>
+      state.currentRide && state.currentRide.id === rideId
+        ? { currentRide: { ...state.currentRide, proposedPrice } }
+        : {}
+    );
+    return proposedPrice;
   },
 
   // Le passager refuse l'offre d'un chauffeur (elle disparaît de la liste)

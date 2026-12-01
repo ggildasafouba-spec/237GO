@@ -7,12 +7,13 @@ import { holdFunds, refundFunds, confirmSide, openDispute, getEscrowForService }
 import { sendPushNotification } from '../services/notification.service';
 import { aiChat, isAiConfigured, parseAiJson } from '../services/ai.service';
 import { submitRating, RatingError } from '../services/rating.service';
-import { dispatchToNearbyDrivers } from '../services/matching.service';
+import { dispatchToNearbyDrivers, rideRequestPayload, renotifyBoostedRide } from '../services/matching.service';
 import { SERVICE_PAYMENT_METHODS, SERVICE_PAYMENT_ERROR } from '../lib/paymentMethods';
 import { PUBLIC_USER_SELECT, PUBLIC_DRIVER_PROFILE_SELECT } from '../lib/publicSelects';
 import {
   getPricingSettings, getCommissionRate, computeRideQuote, estimateDurationMin, peakStatus, peakWindowLabel,
 } from '../lib/pricingSettings';
+import { computeHotZones } from '../lib/hotZones';
 
 const router = Router();
 
@@ -135,6 +136,11 @@ router.post(
         pickupLng,
         serviceType: 'ride',
         serviceId: ride.id,
+        // Relu à chaque palier : prix à jour si le passager « booste », rien si la course n'est plus en attente
+        payloadLoader: async () => {
+          const fresh = await prisma.ride.findUnique({ where: { id: ride.id } });
+          return fresh && fresh.status === 'PENDING' ? rideRequestPayload(fresh) : null;
+        },
         payload: {
           rideId: ride.id,
           pickup: { lat: pickupLat, lng: pickupLng, address: pickupAddress },
@@ -324,6 +330,97 @@ router.patch(
         success: true,
         message: 'Course acceptée',
         data: ride,
+      });
+    } catch (error) {
+      if (error instanceof AppError) {
+        return res.status(error.statusCode).json({ success: false, message: error.message });
+      }
+      res.status(500).json({ success: false, message: 'Erreur' });
+    }
+  }
+);
+
+// ========== « BOOSTER » : le passager augmente son prix pour trouver un chauffeur plus vite ==========
+// Le prix proposé augmente de « amount » francs ; les chauffeurs proches reçoivent la demande à jour.
+// Limites : au plus 5 boosts par course, un toutes les 15 s, prix final au plus 3 fois le prix estimé
+// (même garde-fou que les offres des chauffeurs), et le portefeuille doit couvrir le nouveau prix.
+const BOOST_MIN_INTERVAL_MS = 15_000;
+const BOOST_MAX_COUNT = 5;
+const boostLog = new Map<string, { count: number; last: number }>();
+
+router.patch(
+  '/:id/boost',
+  authenticate,
+  authorize('PASSENGER'),
+  [body('amount').isFloat({ min: 50, max: 100000 }).withMessage('Montant invalide (minimum 50 F)')],
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({ success: false, message: errors.array()[0].msg });
+      }
+      const { id } = req.params;
+      const amount = Math.round(Number(req.body.amount));
+
+      const ride = await prisma.ride.findUnique({ where: { id } });
+      if (!ride || ride.passengerId !== req.user!.id) {
+        throw new AppError('Course introuvable', 404);
+      }
+      if (ride.status !== 'PENDING') {
+        throw new AppError('Cette course a déjà un chauffeur ou n\'est plus en attente', 409);
+      }
+
+      // Nettoyage : on oublie les courses boostées il y a plus d'une heure
+      for (const [key, value] of boostLog) {
+        if (Date.now() - value.last > 3600_000) boostLog.delete(key);
+      }
+      const log = boostLog.get(id) || { count: 0, last: 0 };
+      if (Date.now() - log.last < BOOST_MIN_INTERVAL_MS) {
+        throw new AppError('Patientez quelques secondes avant de booster à nouveau', 429);
+      }
+      if (log.count >= BOOST_MAX_COUNT) {
+        throw new AppError('Vous avez déjà boosté cette course plusieurs fois. Attendez les offres des chauffeurs.', 429);
+      }
+
+      const current = ride.proposedPrice || ride.estimatedPrice;
+      const newPrice = Math.round(current + amount);
+      const maxPrice = Math.round(ride.estimatedPrice * 3);
+      if (newPrice > maxPrice) {
+        throw new AppError(`Prix trop élevé : le maximum est de ${maxPrice.toLocaleString('fr-FR')} F`, 400);
+      }
+
+      // Paiement par portefeuille : il doit couvrir le nouveau prix, sinon le chauffeur qui accepterait
+      // se heurterait à un blocage de paiement impossible.
+      if (ride.paymentMethod === 'WALLET') {
+        const wallet = await prisma.wallet.findUnique({ where: { userId: req.user!.id } });
+        if (!wallet || wallet.balance < newPrice) {
+          throw new AppError(
+            `Solde insuffisant pour proposer ${newPrice.toLocaleString('fr-FR')} F. Rechargez votre portefeuille, puis réessayez.`,
+            402
+          );
+        }
+      }
+
+      // Mise à jour seulement si la course est toujours en attente (un chauffeur a pu l'accepter entre-temps)
+      const updated = await prisma.ride.updateMany({
+        where: { id, status: 'PENDING', driverId: null },
+        data: { proposedPrice: newPrice },
+      });
+      if (updated.count !== 1) {
+        throw new AppError('Cette course vient d\'être prise par un chauffeur', 409);
+      }
+      boostLog.set(id, { count: log.count + 1, last: Date.now() });
+
+      const fresh = await prisma.ride.findUniqueOrThrow({ where: { id } });
+      const notified = await renotifyBoostedRide(req.app.get('io'), fresh).catch((e) => {
+        console.error('Renvoi de la demande boostée échoué:', (e as Error).message);
+        return 0;
+      });
+
+      res.json({
+        success: true,
+        message: `Prix augmenté à ${newPrice.toLocaleString('fr-FR')} F`,
+        data: { rideId: id, proposedPrice: newPrice, estimatedPrice: fresh.estimatedPrice, driversNotified: notified },
       });
     } catch (error) {
       if (error instanceof AppError) {
@@ -770,19 +867,8 @@ router.patch(
 
 // ========== ZONES CHAUDES (pour les chauffeurs) ==========
 // Où se placer ? Les zones sont calculées AUTOMATIQUEMENT à partir des demandes de course de la
-// dernière heure, regroupées par carré d'environ 1 km, pour le type de véhicule du chauffeur.
-// Une zone est d'autant plus intéressante qu'elle a beaucoup de demandes et peu de chauffeurs.
-const ZONE_WINDOW_MS = 60 * 60 * 1000;
-const ZONE_CELL_DEG = 0.01; // environ 1,1 km
+// dernière heure (voir lib/hotZones.ts), pour le type de véhicule du chauffeur.
 const ZONES_RETURNED = 5;
-
-/** « Rue X, Akwa, Douala, Littoral, Cameroun » -> « Rue X, Akwa » */
-function shortPlaceName(address: string | null | undefined): string | null {
-  const parts = String(address || '').split(',').map((p) => p.trim()).filter(Boolean);
-  if (parts.length === 0) return null;
-  const name = parts.slice(0, 2).join(', ');
-  return name.length > 40 ? `${name.slice(0, 37)}...` : name;
-}
 
 router.get('/hot-zones', authenticate, authorize('DRIVER'), async (req: AuthRequest, res: Response) => {
   try {
@@ -812,63 +898,14 @@ router.get('/hot-zones', authenticate, authorize('DRIVER'), async (req: AuthRequ
       return res.json({ success: true, data: { peak: peakInfo, zones: [], windowMinutes: 60, updatedAt: now } });
     }
 
-    const [rides, drivers] = await Promise.all([
-      prisma.ride.findMany({
-        where: { createdAt: { gte: new Date(now.getTime() - ZONE_WINDOW_MS) }, vehicleType: profile.vehicleType },
-        select: { pickupLat: true, pickupLng: true, pickupAddress: true, status: true },
-        take: 1000,
-      }),
-      prisma.driverProfile.findMany({
-        where: { isOnline: true, vehicleType: profile.vehicleType, currentLat: { not: null }, currentLng: { not: null } },
-        select: { currentLat: true, currentLng: true },
-        take: 1000,
-      }),
-    ]);
-
-    const cellOf = (lat: number, lng: number) => `${Math.round(lat / ZONE_CELL_DEG)}:${Math.round(lng / ZONE_CELL_DEG)}`;
-    const cells = new Map<string, { latSum: number; lngSum: number; n: number; waiting: number; drivers: number; names: Map<string, number> }>();
-    const cell = (key: string) => {
-      let c = cells.get(key);
-      if (!c) { c = { latSum: 0, lngSum: 0, n: 0, waiting: 0, drivers: 0, names: new Map() }; cells.set(key, c); }
-      return c;
-    };
-    for (const r of rides) {
-      const c = cell(cellOf(r.pickupLat, r.pickupLng));
-      c.latSum += r.pickupLat; c.lngSum += r.pickupLng; c.n++;
-      if (r.status === 'PENDING') c.waiting++;
-      const name = shortPlaceName(r.pickupAddress);
-      if (name) c.names.set(name, (c.names.get(name) || 0) + 1);
-    }
-    for (const d of drivers) {
-      // Les chauffeurs en ligne comptent dans leur carré (utile pour savoir où il en manque)
-      const key = cellOf(d.currentLat as number, d.currentLng as number);
-      if (cells.has(key)) cells.get(key)!.drivers++;
-    }
-
-    const zones = [...cells.values()]
-      .map((c) => {
-        const lat = c.latSum / c.n;
-        const lng = c.lngSum / c.n;
-        const name = [...c.names.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || `Zone ${lat.toFixed(3)}, ${lng.toFixed(3)}`;
-        const distanceKm = profile.currentLat != null && profile.currentLng != null
-          ? Math.round(calculateDistance(profile.currentLat, profile.currentLng, lat, lng) * 10) / 10
-          : null;
-        return {
-          name,
-          lat,
-          lng,
-          requests: c.n,
-          waiting: c.waiting,
-          drivers: c.drivers,
-          // Violet = forte demande (5 demandes ou plus en 1 h), bleu = demande moyenne, gris = faible
-          level: c.n >= 5 ? 'high' : c.n >= 2 ? 'medium' : 'low',
-          distanceKm,
-          score: c.n / (c.drivers + 1),
-        };
-      })
-      .sort((a, b) => b.score - a.score || b.requests - a.requests)
+    const zones = (await computeHotZones(profile.vehicleType, now))
       .slice(0, ZONES_RETURNED)
-      .map(({ score, ...zone }) => zone);
+      .map(({ score, ...zone }) => ({
+        ...zone,
+        distanceKm: profile.currentLat != null && profile.currentLng != null
+          ? Math.round(calculateDistance(profile.currentLat, profile.currentLng, zone.lat, zone.lng) * 10) / 10
+          : null,
+      }));
 
     res.json({ success: true, data: { peak: peakInfo, zones, windowMinutes: 60, updatedAt: now } });
   } catch {
