@@ -11,6 +11,7 @@ import {
   Linking,
   Modal,
   TextInput,
+  ScrollView,
 } from 'react-native';
 import { useAuthStore } from '../store/authStore';
 import { getSocket } from '../config/socket';
@@ -47,6 +48,26 @@ interface DeliveryRequest {
 // Une offre de prix n'est valable que 3 minutes (même durée que sur le serveur)
 const OFFER_TTL_MS = 3 * 60 * 1000;
 
+// Zones où les passagers commandent (calculées par le serveur à partir des demandes de la dernière heure)
+interface HotZone {
+  name: string;
+  requests: number;
+  waiting: number;
+  drivers: number;
+  level: 'high' | 'medium' | 'low';
+  distanceKm: number | null;
+}
+
+interface PeakInfo {
+  active: boolean;
+  windowLabel: string | null;
+  windows: string[];
+  commissionPercent: number;
+  peakCommissionPercent: number;
+  normalCommissionPercent: number;
+  reduced: boolean;
+}
+
 interface SentOffer {
   price: number;
   at: number;
@@ -78,6 +99,27 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
   const [offerPrice, setOfferPrice] = useState('');
   const [sendingOffer, setSendingOffer] = useState(false);
   const [sentOffers, setSentOffers] = useState<Record<string, SentOffer>>({});
+  // Où se placer : zones chaudes + heures de pointe (rafraîchi toutes les minutes)
+  const [hotZones, setHotZones] = useState<{ peak: PeakInfo; zones: HotZone[] } | null>(null);
+  useEffect(() => {
+    if (activeJob) return; // pendant une course, inutile
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const res = await api.get('/rides/hot-zones');
+        if (!cancelled) setHotZones(res.data?.data || null);
+      } catch {
+        /* réseau : on garde les dernières données */
+      }
+    };
+    load();
+    const timer = setInterval(load, 60000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [isOnline, !!activeJob]);
+
   // Fait passer les offres de plus de 3 min à « expirées » sans action de l'utilisateur
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -439,6 +481,41 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
     }
   };
 
+  // « Où se placer » : zones où les passagers commandent en ce moment (violet = forte demande)
+  const renderZones = () => {
+    if (!hotZones) return null;
+    const { zones } = hotZones;
+    const levelEmoji = { high: '🟣', medium: '🔵', low: '⚪' } as const;
+    const levelText = { high: 'Forte demande', medium: 'Demande moyenne', low: 'Faible' } as const;
+    return (
+      <View style={styles.zonesCard}>
+        <Text style={styles.zonesTitle}>📍 Où se placer</Text>
+        {zones.length === 0 ? (
+          <Text style={styles.zonesEmpty}>
+            Peu de demandes ces 60 dernières minutes. Les zones chaudes apparaîtront ici dès que des passagers commandent.
+          </Text>
+        ) : (
+          zones.map((z, i) => (
+            <View key={`${z.name}-${i}`} style={styles.zoneRow}>
+              <Text style={styles.zoneDot}>{levelEmoji[z.level]}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.zoneName}>{z.name}</Text>
+                <Text style={styles.zoneMeta}>
+                  {z.requests} demande{z.requests > 1 ? 's' : ''} en 1 h
+                  {z.waiting > 0 ? ` (${z.waiting} en attente)` : ''}
+                  {` • ${z.drivers} chauffeur${z.drivers > 1 ? 's' : ''} en ligne`}
+                  {z.distanceKm != null ? ` • ${z.distanceKm} km` : ''}
+                </Text>
+              </View>
+              <Text style={styles.zoneTag}>{levelText[z.level]}</Text>
+            </View>
+          ))
+        )}
+        <Text style={styles.zonesLegend}>🟣 forte demande (5 demandes ou plus en 1 h) • 🔵 demande moyenne</Text>
+      </View>
+    );
+  };
+
   // Si une course/livraison est en cours
   if (activeJob) {
     const nextAction = getNextStatus();
@@ -552,11 +629,30 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
         <Text style={styles.earningsTrips}>{earnings.trips} course(s)</Text>
       </View>
 
-      {!isOnline ? (
-        <View style={styles.offlineState}>
-          <Text style={styles.offlineIcon}>💤</Text>
-          <Text style={styles.offlineText}>Mettez-vous en ligne pour recevoir des demandes</Text>
+      {/* Heures de pointe : commission réduite, pour inciter à être disponible */}
+      {hotZones?.peak.reduced && (
+        <View style={[styles.peakBanner, hotZones.peak.active && styles.peakBannerActive]}>
+          <Text style={styles.peakTitle}>
+            {hotZones.peak.active
+              ? `🔥 Heure de pointe (${hotZones.peak.windowLabel})`
+              : `⏰ Prochaine heure de pointe : ${hotZones.peak.windowLabel}`}
+          </Text>
+          <Text style={styles.peakText}>
+            {hotZones.peak.active
+              ? `Commission réduite à ${hotZones.peak.peakCommissionPercent} % au lieu de ${hotZones.peak.normalCommissionPercent} % : vous gardez ${100 - hotZones.peak.peakCommissionPercent} % de chaque course.`
+              : `Aux heures de pointe (${hotZones.peak.windows.join(' et ')}), la commission passe à ${hotZones.peak.peakCommissionPercent} % au lieu de ${hotZones.peak.normalCommissionPercent} %. Soyez en ligne !`}
+          </Text>
         </View>
+      )}
+
+      {!isOnline ? (
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.stateScroll} showsVerticalScrollIndicator={false}>
+          <View style={[styles.offlineState, styles.stateBlock]}>
+            <Text style={styles.offlineIcon}>💤</Text>
+            <Text style={styles.offlineText}>Mettez-vous en ligne pour recevoir des demandes</Text>
+          </View>
+          {renderZones()}
+        </ScrollView>
       ) : (
         <>
           {/* Demandes de course */}
@@ -679,11 +775,14 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
           )}
 
           {rideRequests.length === 0 && deliveryRequests.length === 0 && (
-            <View style={styles.waitingState}>
-              <Text style={styles.waitingIcon}>📡</Text>
-              <Text style={styles.waitingText}>En attente de demandes...</Text>
-              <Text style={styles.waitingHint}>Les demandes apparaîtront ici automatiquement</Text>
-            </View>
+            <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.stateScroll} showsVerticalScrollIndicator={false}>
+              <View style={[styles.waitingState, styles.stateBlock]}>
+                <Text style={styles.waitingIcon}>📡</Text>
+                <Text style={styles.waitingText}>En attente de demandes...</Text>
+                <Text style={styles.waitingHint}>Les demandes apparaîtront ici automatiquement</Text>
+              </View>
+              {renderZones()}
+            </ScrollView>
           )}
         </>
       )}
@@ -788,6 +887,22 @@ const styles = StyleSheet.create({
   acceptText: { color: colors.success, fontWeight: '700' },
   rejectButton: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#FFEBEE', justifyContent: 'center', alignItems: 'center' },
   rejectText: { color: colors.error, fontWeight: '700', fontSize: 18 },
+  // Heures de pointe et zones chaudes
+  stateScroll: { flexGrow: 1 },
+  stateBlock: { flex: 0, paddingVertical: spacing.lg },
+  peakBanner: { backgroundColor: '#EDE7F6', borderRadius: 12, padding: spacing.md, marginBottom: spacing.md },
+  peakBannerActive: { backgroundColor: '#FFF3E0', borderWidth: 1, borderColor: '#FFB74D' },
+  peakTitle: { fontSize: typography.sm, fontWeight: '800', color: colors.text },
+  peakText: { fontSize: typography.xs, color: colors.textSecondary, marginTop: 2, lineHeight: 18 },
+  zonesCard: { backgroundColor: '#fff', borderRadius: 12, padding: spacing.md, marginBottom: spacing.md },
+  zonesTitle: { fontSize: typography.md, fontWeight: '700', color: colors.text, marginBottom: spacing.sm },
+  zonesEmpty: { fontSize: typography.sm, color: colors.textSecondary, lineHeight: 20 },
+  zoneRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },
+  zoneDot: { fontSize: 20, marginRight: spacing.sm },
+  zoneName: { fontSize: typography.sm, fontWeight: '700', color: colors.text },
+  zoneMeta: { fontSize: typography.xs, color: colors.textSecondary, marginTop: 2 },
+  zoneTag: { fontSize: typography.xs, fontWeight: '700', color: colors.primary, marginLeft: spacing.sm },
+  zonesLegend: { fontSize: 11, color: colors.textSecondary, marginTop: spacing.sm },
   // Négociation
   proposeButton: { marginTop: spacing.sm, padding: spacing.sm, borderRadius: 8, alignItems: 'center', borderWidth: 1, borderColor: colors.primary },
   proposeText: { color: colors.primary, fontWeight: '700', fontSize: typography.sm },

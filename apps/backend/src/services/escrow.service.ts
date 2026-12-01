@@ -46,7 +46,8 @@ export interface HoldFundsParams {
 export async function holdFunds(params: HoldFundsParams) {
   const { amount, payerId, payeeId, paymentMethod, serviceType, serviceId } = params;
 
-  const commission = Math.round(amount * (await getCommissionRate()));
+  // Taux au moment du blocage : pour une course, il est réduit aux heures de pointe
+  const commission = Math.round(amount * (await getCommissionRate({ serviceType, at: new Date() })));
 
   return prisma.$transaction(async (tx) => {
     // VERROU par service : sans lui, deux transactions simultanées lisent toutes les deux

@@ -9,6 +9,8 @@ interface Pricing {
   tariffs: Record<VehicleKey, Tariff>;
   airportFare: number;
   commissionPercent: number;
+  peakCommissionPercent: number;
+  peakWindows: { start: number; end: number }[];
   loyaltyPointsPerXAF: number;
   bonusRechargeThreshold: number;
   bonusRechargePercent: number;
@@ -25,6 +27,11 @@ const DEFAULT_PRICING: Pricing = {
   },
   airportFare: 10000,
   commissionPercent: 10,
+  peakCommissionPercent: 5,
+  peakWindows: [
+    { start: 6, end: 8 },
+    { start: 16, end: 19 },
+  ],
   loyaltyPointsPerXAF: 100,
   bonusRechargeThreshold: 5000,
   bonusRechargePercent: 5,
@@ -98,6 +105,14 @@ export default function Settings() {
       ...p,
       tariffs: { ...p.tariffs, [vehicle]: { ...p.tariffs[vehicle], [field]: Number.isFinite(value) ? value : 0 } },
     }));
+  };
+
+  const setWindow = (index: number, field: 'start' | 'end', value: number) => {
+    setPricing((p) => {
+      const windows = p.peakWindows.map((w) => ({ ...w }));
+      windows[index] = { ...windows[index], [field]: Number.isFinite(value) ? value : 0 };
+      return { ...p, peakWindows: windows };
+    });
   };
 
   const handleSave = async () => {
@@ -206,6 +221,37 @@ export default function Settings() {
             <p style={styles.example}>
               Prélevée sur les courses, livraisons, commandes du marché, covoiturages et locations. Elle s'applique aux
               nouveaux paiements : les paiements déjà en cours gardent le taux de leur commande.
+            </p>
+          </div>
+
+          <div style={styles.card}>
+            <h3 style={styles.cardTitle}>🔥 Heures de pointe (courses)</h3>
+            <div style={styles.fieldRow}>
+              <label style={styles.label}>Commission en heure de pointe (%)</label>
+              <input
+                type="number"
+                min={0}
+                max={50}
+                step="any"
+                value={pricing.peakCommissionPercent}
+                onChange={(e) => setPricing({ ...pricing, peakCommissionPercent: parseFloat(e.target.value) || 0 })}
+                style={styles.input}
+              />
+            </div>
+            {pricing.peakWindows.map((w, i) => (
+              <div key={i} style={styles.fieldRow}>
+                <label style={styles.label}>{i === 0 ? 'Matin' : i === 1 ? 'Soir' : `Plage ${i + 1}`} : de (h) à (h)</label>
+                <span>
+                  <input type="number" min={0} max={23} value={w.start} onChange={(e) => setWindow(i, 'start', parseInt(e.target.value, 10))} style={{ ...styles.input, width: 56 }} />
+                  {' → '}
+                  <input type="number" min={1} max={24} value={w.end} onChange={(e) => setWindow(i, 'end', parseInt(e.target.value, 10))} style={{ ...styles.input, width: 56 }} />
+                </span>
+              </div>
+            ))}
+            <p style={styles.example}>
+              Heure du Cameroun. « 6 → 8 » veut dire de 6 h 00 à 7 h 59. Pendant ces plages, les courses acceptées par un
+              chauffeur ont cette commission réduite (jamais plus haute que la commission normale). Pour désactiver, mets
+              la même valeur que la commission normale. Les chauffeurs voient le bandeau et les zones chaudes dans l'app.
             </p>
           </div>
         </div>

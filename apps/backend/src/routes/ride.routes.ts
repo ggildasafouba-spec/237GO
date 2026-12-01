@@ -10,7 +10,9 @@ import { submitRating, RatingError } from '../services/rating.service';
 import { dispatchToNearbyDrivers } from '../services/matching.service';
 import { SERVICE_PAYMENT_METHODS, SERVICE_PAYMENT_ERROR } from '../lib/paymentMethods';
 import { PUBLIC_USER_SELECT, PUBLIC_DRIVER_PROFILE_SELECT } from '../lib/publicSelects';
-import { getPricingSettings, getCommissionRate, computeRideQuote, estimateDurationMin } from '../lib/pricingSettings';
+import {
+  getPricingSettings, getCommissionRate, computeRideQuote, estimateDurationMin, peakStatus, peakWindowLabel,
+} from '../lib/pricingSettings';
 
 const router = Router();
 
@@ -178,7 +180,7 @@ const ACTIVE_RIDE_STATUSES = ['ACCEPTED', 'DRIVER_ARRIVING', 'IN_PROGRESS'] as c
  */
 async function assertCashCommissionCovered(driverId: string, paymentMethod: string, price: number) {
   if (paymentMethod !== 'CASH') return;
-  const commission = Math.round(price * (await getCommissionRate()));
+  const commission = Math.round(price * (await getCommissionRate({ serviceType: 'RIDE' })));
   const wallet = await prisma.wallet.findUnique({ where: { userId: driverId } });
   if (!wallet || wallet.balance < commission) {
     throw new AppError(
@@ -765,6 +767,114 @@ router.patch(
     }
   }
 );
+
+// ========== ZONES CHAUDES (pour les chauffeurs) ==========
+// Où se placer ? Les zones sont calculées AUTOMATIQUEMENT à partir des demandes de course de la
+// dernière heure, regroupées par carré d'environ 1 km, pour le type de véhicule du chauffeur.
+// Une zone est d'autant plus intéressante qu'elle a beaucoup de demandes et peu de chauffeurs.
+const ZONE_WINDOW_MS = 60 * 60 * 1000;
+const ZONE_CELL_DEG = 0.01; // environ 1,1 km
+const ZONES_RETURNED = 5;
+
+/** « Rue X, Akwa, Douala, Littoral, Cameroun » -> « Rue X, Akwa » */
+function shortPlaceName(address: string | null | undefined): string | null {
+  const parts = String(address || '').split(',').map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 0) return null;
+  const name = parts.slice(0, 2).join(', ');
+  return name.length > 40 ? `${name.slice(0, 37)}...` : name;
+}
+
+router.get('/hot-zones', authenticate, authorize('DRIVER'), async (req: AuthRequest, res: Response) => {
+  try {
+    const now = new Date();
+    const settings = await getPricingSettings();
+    const profile = await prisma.driverProfile.findUnique({
+      where: { userId: req.user!.id },
+      select: { vehicleType: true, currentLat: true, currentLng: true },
+    });
+
+    // Heures de pointe : état actuel + commission applicable
+    const peak = peakStatus(settings, now);
+    const base = settings.commissionPercent;
+    const peakPercent = Math.min(base, settings.peakCommissionPercent);
+    const upcoming = peak.current || peak.next;
+    const peakInfo = {
+      active: peak.active,
+      windowLabel: upcoming ? peakWindowLabel(upcoming) : null,
+      windows: [...settings.peakWindows].sort((a, b) => a.start - b.start).map(peakWindowLabel),
+      commissionPercent: peak.active ? peakPercent : base, // taux en vigueur maintenant
+      peakCommissionPercent: peakPercent,
+      normalCommissionPercent: base,
+      reduced: peakPercent < base,
+    };
+
+    if (!profile) {
+      return res.json({ success: true, data: { peak: peakInfo, zones: [], windowMinutes: 60, updatedAt: now } });
+    }
+
+    const [rides, drivers] = await Promise.all([
+      prisma.ride.findMany({
+        where: { createdAt: { gte: new Date(now.getTime() - ZONE_WINDOW_MS) }, vehicleType: profile.vehicleType },
+        select: { pickupLat: true, pickupLng: true, pickupAddress: true, status: true },
+        take: 1000,
+      }),
+      prisma.driverProfile.findMany({
+        where: { isOnline: true, vehicleType: profile.vehicleType, currentLat: { not: null }, currentLng: { not: null } },
+        select: { currentLat: true, currentLng: true },
+        take: 1000,
+      }),
+    ]);
+
+    const cellOf = (lat: number, lng: number) => `${Math.round(lat / ZONE_CELL_DEG)}:${Math.round(lng / ZONE_CELL_DEG)}`;
+    const cells = new Map<string, { latSum: number; lngSum: number; n: number; waiting: number; drivers: number; names: Map<string, number> }>();
+    const cell = (key: string) => {
+      let c = cells.get(key);
+      if (!c) { c = { latSum: 0, lngSum: 0, n: 0, waiting: 0, drivers: 0, names: new Map() }; cells.set(key, c); }
+      return c;
+    };
+    for (const r of rides) {
+      const c = cell(cellOf(r.pickupLat, r.pickupLng));
+      c.latSum += r.pickupLat; c.lngSum += r.pickupLng; c.n++;
+      if (r.status === 'PENDING') c.waiting++;
+      const name = shortPlaceName(r.pickupAddress);
+      if (name) c.names.set(name, (c.names.get(name) || 0) + 1);
+    }
+    for (const d of drivers) {
+      // Les chauffeurs en ligne comptent dans leur carré (utile pour savoir où il en manque)
+      const key = cellOf(d.currentLat as number, d.currentLng as number);
+      if (cells.has(key)) cells.get(key)!.drivers++;
+    }
+
+    const zones = [...cells.values()]
+      .map((c) => {
+        const lat = c.latSum / c.n;
+        const lng = c.lngSum / c.n;
+        const name = [...c.names.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || `Zone ${lat.toFixed(3)}, ${lng.toFixed(3)}`;
+        const distanceKm = profile.currentLat != null && profile.currentLng != null
+          ? Math.round(calculateDistance(profile.currentLat, profile.currentLng, lat, lng) * 10) / 10
+          : null;
+        return {
+          name,
+          lat,
+          lng,
+          requests: c.n,
+          waiting: c.waiting,
+          drivers: c.drivers,
+          // Violet = forte demande (5 demandes ou plus en 1 h), bleu = demande moyenne, gris = faible
+          level: c.n >= 5 ? 'high' : c.n >= 2 ? 'medium' : 'low',
+          distanceKm,
+          score: c.n / (c.drivers + 1),
+        };
+      })
+      .sort((a, b) => b.score - a.score || b.requests - a.requests)
+      .slice(0, ZONES_RETURNED)
+      .map(({ score, ...zone }) => zone);
+
+    res.json({ success: true, data: { peak: peakInfo, zones, windowMinutes: 60, updatedAt: now } });
+  } catch {
+    res.status(500).json({ success: false, message: 'Erreur' });
+  }
+});
 
 // Historique des courses
 router.get('/history', authenticate, async (req: AuthRequest, res: Response) => {

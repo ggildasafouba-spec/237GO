@@ -41,6 +41,11 @@ export interface VehicleTariff {
 
 export type RideTariffs = Record<RideVehicleType, VehicleTariff>;
 
+export interface PeakWindow {
+  start: number;
+  end: number;
+}
+
 export interface PricingSettings {
   tariffs: RideTariffs;
   /**
@@ -50,6 +55,14 @@ export interface PricingSettings {
   airportFare: number;
   /** Commission 237GO en pourcentage du prix (10 = 10 %). */
   commissionPercent: number;
+  /**
+   * Commission réduite sur les COURSES acceptées pendant les heures de pointe (en %).
+   * Incite les chauffeurs à être disponibles aux heures de forte demande, sans coût en argent.
+   * On applique toujours la plus basse des deux commissions (jamais plus que la normale).
+   */
+  peakCommissionPercent: number;
+  /** Heures de pointe (heure du Cameroun) : [start, end[ en heures entières, ex. 6 à 8 = 6h00-7h59. */
+  peakWindows: PeakWindow[];
   // Réglages affichés dans l'admin mais pas encore appliqués par le serveur :
   loyaltyPointsPerXAF: number;
   bonusRechargeThreshold: number;
@@ -66,10 +79,54 @@ export const DEFAULT_PRICING: PricingSettings = {
   },
   airportFare: 10000,
   commissionPercent: 10,
+  peakCommissionPercent: 5,
+  peakWindows: [
+    { start: 6, end: 8 },
+    { start: 16, end: 19 },
+  ],
   loyaltyPointsPerXAF: 100,
   bonusRechargeThreshold: 5000,
   bonusRechargePercent: 5,
 };
+
+// ---------- Heures de pointe ----------
+
+/** Le Cameroun est à UTC+1 toute l'année (pas d'heure d'été). */
+const LOCAL_UTC_OFFSET_HOURS = 1;
+
+/** Heure locale (0-23) et minutes écoulées depuis minuit, à Douala. */
+function localClock(at: Date): { hour: number; minutes: number } {
+  const local = new Date(at.getTime() + LOCAL_UTC_OFFSET_HOURS * 3600_000);
+  return { hour: local.getUTCHours(), minutes: local.getUTCHours() * 60 + local.getUTCMinutes() };
+}
+
+export const peakWindowLabel = (w: PeakWindow): string => `${w.start}h–${w.end}h`;
+
+/** Sommes-nous dans une heure de pointe ? Indique aussi la fenêtre en cours ou la prochaine. */
+export function peakStatus(
+  settings: PricingSettings,
+  at: Date = new Date()
+): { active: boolean; current: PeakWindow | null; next: PeakWindow | null } {
+  const { hour } = localClock(at);
+  const windows = [...settings.peakWindows].sort((a, b) => a.start - b.start);
+  const current = windows.find((w) => hour >= w.start && hour < w.end) || null;
+  // Prochaine fenêtre : la première qui commence plus tard aujourd'hui, sinon la première de demain
+  const next = current ? null : windows.find((w) => w.start > hour) || windows[0] || null;
+  return { active: !!current, current, next };
+}
+
+/**
+ * Commission (en %) applicable à un service à un instant donné.
+ * La commission de pointe ne concerne que les COURSES : elles sont attribuées au moment où le
+ * chauffeur accepte, c'est ce moment qui compte.
+ */
+export function commissionPercentAt(settings: PricingSettings, serviceType?: string, at: Date = new Date()): number {
+  const base = settings.commissionPercent;
+  if (serviceType === 'RIDE' && peakStatus(settings, at).active) {
+    return Math.min(base, settings.peakCommissionPercent);
+  }
+  return base;
+}
 
 // ---------- Aéroports (prix fixe vers l'aéroport) ----------
 
@@ -158,6 +215,10 @@ let cache: { at: number; value: PricingSettings } | null = null;
 const num = (v: unknown, fallback: number, min = 0): number =>
   typeof v === 'number' && Number.isFinite(v) && v >= min ? v : fallback;
 
+/** Fenêtre valide : heures entières, début 0-23, fin 1-24, début < fin. */
+const isValidWindow = (w: any): w is PeakWindow =>
+  !!w && Number.isInteger(w.start) && Number.isInteger(w.end) && w.start >= 0 && w.start <= 23 && w.end >= 1 && w.end <= 24 && w.start < w.end;
+
 /** Fusionne une valeur enregistrée avec les valeurs par défaut (champ invalide = défaut). */
 function withDefaults(raw: unknown): PricingSettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>;
@@ -177,6 +238,8 @@ function withDefaults(raw: unknown): PricingSettings {
     tariffs,
     airportFare: num(r.airportFare, DEFAULT_PRICING.airportFare),
     commissionPercent: Math.min(num(r.commissionPercent, DEFAULT_PRICING.commissionPercent), 50),
+    peakCommissionPercent: Math.min(num(r.peakCommissionPercent, DEFAULT_PRICING.peakCommissionPercent), 50),
+    peakWindows: Array.isArray(r.peakWindows) ? r.peakWindows.filter(isValidWindow) : DEFAULT_PRICING.peakWindows,
     loyaltyPointsPerXAF: num(r.loyaltyPointsPerXAF, DEFAULT_PRICING.loyaltyPointsPerXAF),
     bonusRechargeThreshold: num(r.bonusRechargeThreshold, DEFAULT_PRICING.bonusRechargeThreshold),
     bonusRechargePercent: num(r.bonusRechargePercent, DEFAULT_PRICING.bonusRechargePercent),
@@ -196,9 +259,13 @@ export async function getPricingSettings(): Promise<PricingSettings> {
   }
 }
 
-/** Commission 237GO sous forme de fraction (0.10 pour 10 %). */
-export async function getCommissionRate(): Promise<number> {
-  return (await getPricingSettings()).commissionPercent / 100;
+/**
+ * Commission 237GO sous forme de fraction (0.10 pour 10 %).
+ * Sans argument : le taux normal. Avec serviceType 'RIDE' : tient compte des heures de pointe.
+ */
+export async function getCommissionRate(opts?: { serviceType?: string; at?: Date }): Promise<number> {
+  const settings = await getPricingSettings();
+  return commissionPercentAt(settings, opts?.serviceType, opts?.at) / 100;
 }
 
 export function invalidatePricingCache(): void {
@@ -241,6 +308,22 @@ export function validatePricingInput(input: unknown): { value?: PricingSettings;
     return { error: 'La commission doit être entre 0 et 50 %' };
   }
   value.commissionPercent = commission;
+
+  // Heures de pointe : commission réduite + fenêtres horaires (absentes = valeurs par défaut)
+  const peakCommission = r.peakCommissionPercent === undefined || r.peakCommissionPercent === null
+    ? DEFAULT_PRICING.peakCommissionPercent
+    : Number(r.peakCommissionPercent);
+  if (!Number.isFinite(peakCommission) || peakCommission < 0 || peakCommission > 50) {
+    return { error: 'La commission des heures de pointe doit être entre 0 et 50 %' };
+  }
+  value.peakCommissionPercent = peakCommission;
+  if (r.peakWindows !== undefined && r.peakWindows !== null) {
+    if (!Array.isArray(r.peakWindows) || r.peakWindows.length > 4 || !r.peakWindows.every(isValidWindow)) {
+      return { error: 'Heures de pointe invalides : « de » entre 0 et 23, « à » entre 1 et 24, et « de » avant « à »' };
+    }
+    value.peakWindows = r.peakWindows.map((w: PeakWindow) => ({ start: w.start, end: w.end }));
+  }
+
   // Prix aéroport : absent = valeur par défaut ; 0 = désactivé ; sinon entre 1 000 et 200 000 F
   const airportFare = r.airportFare === undefined || r.airportFare === null ? DEFAULT_PRICING.airportFare : Number(r.airportFare);
   if (!Number.isFinite(airportFare) || airportFare < 0 || airportFare > 200_000 || (airportFare > 0 && airportFare < 1000)) {
