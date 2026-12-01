@@ -7,6 +7,7 @@ type Tariff = Record<TariffField, number>;
 
 interface Pricing {
   tariffs: Record<VehicleKey, Tariff>;
+  airportFare: number;
   commissionPercent: number;
   loyaltyPointsPerXAF: number;
   bonusRechargeThreshold: number;
@@ -22,6 +23,7 @@ const DEFAULT_PRICING: Pricing = {
     CAR_COMFORT: { minFare: 1000, includedKm: 0, includedMin: 0, perKm: 450, perMin: 35 },
     CAR_VIP: { minFare: 2000, includedKm: 0, includedMin: 0, perKm: 700, perMin: 50 },
   },
+  airportFare: 10000,
   commissionPercent: 10,
   loyaltyPointsPerXAF: 100,
   bonusRechargeThreshold: 5000,
@@ -156,6 +158,31 @@ export default function Settings() {
               </p>
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* Aéroports */}
+      <div style={styles.section}>
+        <h2 style={styles.sectionTitle}>✈️ Courses vers l'aéroport</h2>
+        <div style={styles.grid}>
+          <div style={styles.card}>
+            <div style={styles.fieldRow}>
+              <label style={styles.label}>Prix fixe (XAF), 0 = désactivé</label>
+              <input
+                type="number"
+                min={0}
+                step={500}
+                value={pricing.airportFare}
+                onChange={(e) => setPricing({ ...pricing, airportFare: parseFloat(e.target.value) || 0 })}
+                style={styles.input}
+              />
+            </div>
+            <p style={styles.example}>
+              S'applique aux voitures (éco, confort, VIP) dont la destination est l'aéroport de Douala ou de
+              Yaoundé-Nsimalen (rayon de 2,5 km). La moto garde le tarif normal. Pour un trajet très long, le tarif
+              normal s'applique s'il dépasse ce prix. Valeur autorisée : 0, ou entre 1 000 et 200 000 F.
+            </p>
+          </div>
         </div>
       </div>
 

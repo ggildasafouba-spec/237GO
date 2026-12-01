@@ -12,6 +12,8 @@ interface RideEstimate {
   distance: number;
   duration: number;
   estimatedPrice: number;
+  /** Nom de l'aéroport si la course va vers un aéroport (prix fixe), sinon absent. */
+  airport?: string | null;
   currency: string;
   vehicleType: string;
 }

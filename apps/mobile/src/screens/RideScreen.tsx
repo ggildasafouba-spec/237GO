@@ -621,6 +621,9 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
                   {estimate && (
                     <Text style={styles.vehicleEta}>{estimate.duration} min • {estimate.distance} km</Text>
                   )}
+                  {estimate?.airport && (
+                    <Text style={styles.airportTag}>✈️ {estimate.airport} : prix fixe</Text>
+                  )}
                 </View>
                 <Text style={[styles.vehiclePrice, isSelected && styles.vehiclePriceSelected]}>
                   {estimate ? `${estimate.estimatedPrice.toLocaleString()} F` : '...'}
@@ -663,6 +666,9 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
           <Text style={styles.summaryPrice}>
             {selectedEstimate?.estimatedPrice.toLocaleString()} XAF
           </Text>
+          {selectedEstimate?.airport && (
+            <Text style={styles.airportTag}>✈️ Course vers {selectedEstimate.airport} : prix fixe</Text>
+          )}
         </View>
 
         {/* Négociation de prix */}
@@ -1178,6 +1184,12 @@ const styles = StyleSheet.create({
   vehicleDesc: {
     fontSize: typography.xs,
     color: colors.textSecondary,
+  },
+  airportTag: {
+    fontSize: typography.xs,
+    fontWeight: '700',
+    color: colors.info,
+    marginTop: 2,
   },
   vehicleEta: {
     fontSize: typography.xs,

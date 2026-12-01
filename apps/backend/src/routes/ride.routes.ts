@@ -10,7 +10,7 @@ import { submitRating, RatingError } from '../services/rating.service';
 import { dispatchToNearbyDrivers } from '../services/matching.service';
 import { SERVICE_PAYMENT_METHODS, SERVICE_PAYMENT_ERROR } from '../lib/paymentMethods';
 import { PUBLIC_USER_SELECT, PUBLIC_DRIVER_PROFILE_SELECT } from '../lib/publicSelects';
-import { getPricingSettings, getCommissionRate, computeRidePrice, estimateDurationMin } from '../lib/pricingSettings';
+import { getPricingSettings, getCommissionRate, computeRideQuote, estimateDurationMin } from '../lib/pricingSettings';
 
 const router = Router();
 
@@ -39,9 +39,10 @@ router.post(
       const duration = estimateDurationMin(distance); // estimation grossière: 3 min/km
 
       // Tarification par type de véhicule (en XAF) : réglages de l'admin, voir lib/pricingSettings.ts
-      const { tariffs } = await getPricingSettings();
-      const tariff = tariffs[vehicleType as keyof typeof tariffs];
-      const estimatedPrice = computeRidePrice(tariff, distance, duration);
+      const settings = await getPricingSettings();
+      const { price: estimatedPrice, airport } = computeRideQuote(
+        settings, vehicleType, distance, duration, { lat: dropoffLat, lng: dropoffLng }
+      );
 
       res.json({
         success: true,
@@ -49,7 +50,9 @@ router.post(
           distance: Math.round(distance * 10) / 10,
           duration,
           estimatedPrice,
-          minFare: tariff.minFare,
+          minFare: settings.tariffs[vehicleType as keyof typeof settings.tariffs].minFare,
+          // Course vers un aéroport : nom de l'aéroport (prix fixe), sinon null
+          airport,
           currency: 'XAF',
           vehicleType,
         },
@@ -95,8 +98,9 @@ router.post(
       // Calcul du prix estimé (même calcul que /estimate : un seul endroit, lib/pricingSettings.ts)
       const distance = calculateDistance(pickupLat, pickupLng, dropoffLat, dropoffLng);
       const duration = estimateDurationMin(distance);
-      const { tariffs } = await getPricingSettings();
-      const estimatedPrice = computeRidePrice(tariffs[vehicleType as keyof typeof tariffs], distance, duration);
+      const { price: estimatedPrice } = computeRideQuote(
+        await getPricingSettings(), vehicleType, distance, duration, { lat: dropoffLat, lng: dropoffLng }
+      );
 
       const ride = await prisma.ride.create({
         data: {

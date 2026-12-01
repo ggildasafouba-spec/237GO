@@ -43,6 +43,11 @@ export type RideTariffs = Record<RideVehicleType, VehicleTariff>;
 
 export interface PricingSettings {
   tariffs: RideTariffs;
+  /**
+   * Prix fixe d'une course VERS un aéroport (XAF), pour les voitures (éco, confort, VIP).
+   * 0 = désactivé (le prix suit alors le tarif normal). Voir computeRideQuote.
+   */
+  airportFare: number;
   /** Commission 237GO en pourcentage du prix (10 = 10 %). */
   commissionPercent: number;
   // Réglages affichés dans l'admin mais pas encore appliqués par le serveur :
@@ -59,11 +64,50 @@ export const DEFAULT_PRICING: PricingSettings = {
     CAR_COMFORT: { minFare: 1000, includedKm: 0, includedMin: 0, perKm: 450, perMin: 35 },
     CAR_VIP: { minFare: 2000, includedKm: 0, includedMin: 0, perKm: 700, perMin: 50 },
   },
+  airportFare: 10000,
   commissionPercent: 10,
   loyaltyPointsPerXAF: 100,
   bonusRechargeThreshold: 5000,
   bonusRechargePercent: 5,
 };
+
+// ---------- Aéroports (prix fixe vers l'aéroport) ----------
+
+export interface Airport {
+  name: string;
+  lat: number;
+  lng: number;
+  /** Une destination à moins de ce rayon (km) du point est « l'aéroport ». */
+  radiusKm: number;
+}
+
+// Coordonnées officielles (metar-taf.com / skybrary). Rayon 2,5 km : couvre le terminal, le parking
+// et le point que renvoie la recherche de lieux (OpenStreetMap), sans englober de quartier.
+export const AIRPORTS: Airport[] = [
+  { name: 'Aéroport de Douala', lat: 4.00608, lng: 9.71948, radiusKm: 2.5 },
+  { name: 'Aéroport de Yaoundé-Nsimalen', lat: 3.72256, lng: 11.5533, radiusKm: 2.5 },
+];
+
+/** Le prix aéroport ne concerne pas la moto (pas de bagages, accès souvent restreint). */
+const AIRPORT_FARE_VEHICLES: RideVehicleType[] = ['CAR_ECONOMY', 'CAR_COMFORT', 'CAR_VIP'];
+
+function distanceKm(aLat: number, aLng: number, bLat: number, bLng: number): number {
+  const rad = (x: number) => (x * Math.PI) / 180;
+  const dLat = rad(bLat - aLat);
+  const dLng = rad(bLng - aLng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(aLat)) * Math.cos(rad(bLat)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+/** Aéroport situé à ces coordonnées (le plus proche dans son rayon), ou null. */
+export function airportAt(lat: number, lng: number): Airport | null {
+  let best: { airport: Airport; d: number } | null = null;
+  for (const airport of AIRPORTS) {
+    const d = distanceKm(lat, lng, airport.lat, airport.lng);
+    if (d <= airport.radiusKm && (!best || d < best.d)) best = { airport, d };
+  }
+  return best ? best.airport : null;
+}
 
 /** Durée estimée : 3 minutes par km (inchangé). */
 export function estimateDurationMin(distanceKm: number): number {
@@ -81,6 +125,28 @@ export function computeRidePrice(tariff: VehicleTariff, distanceKm: number, dura
   const extraMin = Math.max(0, durationMin - tariff.includedMin);
   const raw = tariff.minFare + tariff.perKm * extraKm + tariff.perMin * extraMin;
   return roundUpTo10(raw);
+}
+
+/**
+ * Prix d'une course : tarif normal, sauf course VERS un aéroport en voiture (prix fixe).
+ *
+ * Le prix aéroport est un PLANCHER : on garde le plus élevé des deux (prix fixe ou tarif
+ * normal). Sans cela, un trajet très long (ex. Yaoundé → aéroport de Douala) coûterait
+ * seulement le prix fixe, bien en dessous de son coût réel.
+ */
+export function computeRideQuote(
+  settings: PricingSettings,
+  vehicleType: RideVehicleType,
+  distanceKm: number,
+  durationMin: number,
+  dropoff: { lat: number; lng: number }
+): { price: number; airport: string | null } {
+  const metered = computeRidePrice(settings.tariffs[vehicleType], distanceKm, durationMin);
+  if (settings.airportFare > 0 && AIRPORT_FARE_VEHICLES.includes(vehicleType)) {
+    const airport = airportAt(dropoff.lat, dropoff.lng);
+    if (airport) return { price: Math.max(settings.airportFare, metered), airport: airport.name };
+  }
+  return { price: metered, airport: null };
 }
 
 // ---------- Lecture / écriture des réglages ----------
@@ -109,6 +175,7 @@ function withDefaults(raw: unknown): PricingSettings {
   }
   return {
     tariffs,
+    airportFare: num(r.airportFare, DEFAULT_PRICING.airportFare),
     commissionPercent: Math.min(num(r.commissionPercent, DEFAULT_PRICING.commissionPercent), 50),
     loyaltyPointsPerXAF: num(r.loyaltyPointsPerXAF, DEFAULT_PRICING.loyaltyPointsPerXAF),
     bonusRechargeThreshold: num(r.bonusRechargeThreshold, DEFAULT_PRICING.bonusRechargeThreshold),
@@ -174,6 +241,12 @@ export function validatePricingInput(input: unknown): { value?: PricingSettings;
     return { error: 'La commission doit être entre 0 et 50 %' };
   }
   value.commissionPercent = commission;
+  // Prix aéroport : absent = valeur par défaut ; 0 = désactivé ; sinon entre 1 000 et 200 000 F
+  const airportFare = r.airportFare === undefined || r.airportFare === null ? DEFAULT_PRICING.airportFare : Number(r.airportFare);
+  if (!Number.isFinite(airportFare) || airportFare < 0 || airportFare > 200_000 || (airportFare > 0 && airportFare < 1000)) {
+    return { error: 'Le prix aéroport doit être 0 (désactivé) ou entre 1 000 et 200 000 F' };
+  }
+  value.airportFare = airportFare;
   value.loyaltyPointsPerXAF = num(Number(r.loyaltyPointsPerXAF), DEFAULT_PRICING.loyaltyPointsPerXAF);
   value.bonusRechargeThreshold = num(Number(r.bonusRechargeThreshold), DEFAULT_PRICING.bonusRechargeThreshold);
   value.bonusRechargePercent = num(Number(r.bonusRechargePercent), DEFAULT_PRICING.bonusRechargePercent);
