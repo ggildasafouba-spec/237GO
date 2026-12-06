@@ -41,6 +41,8 @@ interface Ride {
   status: string;
   pickupAddress: string;
   dropoffAddress: string;
+  /** Arrêts intermédiaires choisis par le passager. */
+  stops?: { lat: number; lng: number; address: string }[] | null;
   estimatedPrice: number;
   /** Prix proposé par le passager ; devient le prix convenu quand il choisit une offre. */
   proposedPrice?: number | null;
@@ -68,11 +70,13 @@ interface RideState {
   isLoading: boolean;
   driverLocation: { lat: number; lng: number } | null;
 
-  getEstimate: (pickup: Location, dropoff: Location, vehicleType: string) => Promise<RideEstimate>;
-  getAllEstimates: (pickup: Location, dropoff: Location) => Promise<void>;
+  getEstimate: (pickup: Location, dropoff: Location, vehicleType: string, stops?: Location[]) => Promise<RideEstimate>;
+  getAllEstimates: (pickup: Location, dropoff: Location, stops?: Location[]) => Promise<void>;
   createRide: (data: {
     pickup: Location;
     dropoff: Location;
+    /** Arrêts intermédiaires (3 au plus), dans l'ordre du trajet. */
+    stops?: Location[];
     vehicleType: string;
     paymentMethod: string;
     proposedPrice?: number;
@@ -101,26 +105,31 @@ export const useRideStore = create<RideState>((set, get) => ({
   isLoading: false,
   driverLocation: null,
 
-  getEstimate: async (pickup, dropoff, vehicleType) => {
+  getEstimate: async (pickup, dropoff, vehicleType, stops) => {
     const response = await api.post('/rides/estimate', {
       pickupLat: pickup.lat,
       pickupLng: pickup.lng,
       dropoffLat: dropoff.lat,
       dropoffLng: dropoff.lng,
       vehicleType,
+      stops: (stops || []).map((s) => ({ lat: s.lat, lng: s.lng, address: s.address })),
     });
     return response.data.data;
   },
 
-  getAllEstimates: async (pickup, dropoff) => {
+  getAllEstimates: async (pickup, dropoff, stops) => {
     set({ isLoading: true });
     const vehicleTypes = ['MOTO', 'CAR_ECONOMY', 'CAR_COMFORT', 'CAR_VIP'];
 
-    const estimates = await Promise.all(
-      vehicleTypes.map((type) => get().getEstimate(pickup, dropoff, type))
-    );
-
-    set({ estimates, isLoading: false });
+    try {
+      const estimates = await Promise.all(
+        vehicleTypes.map((type) => get().getEstimate(pickup, dropoff, type, stops))
+      );
+      set({ estimates, isLoading: false });
+    } catch (error) {
+      set({ isLoading: false });
+      throw error;
+    }
   },
 
   createRide: async (data) => {
@@ -133,6 +142,7 @@ export const useRideStore = create<RideState>((set, get) => ({
         dropoffLat: data.dropoff.lat,
         dropoffLng: data.dropoff.lng,
         dropoffAddress: data.dropoff.address,
+        stops: (data.stops || []).map((s) => ({ lat: s.lat, lng: s.lng, address: s.address })),
         vehicleType: data.vehicleType,
         paymentMethod: data.paymentMethod,
         proposedPrice: data.proposedPrice,

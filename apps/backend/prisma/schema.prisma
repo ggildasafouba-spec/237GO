@@ -210,6 +210,7 @@ model Ride {
   proposedPrice   Float?     // prix proposé par le passager (négociation)
   passengerCount  Int        @default(1)   // nombre de passagers
   luggageSize     String?                  // NONE | SMALL | LARGE
+  stops           Json?                    // arrêts intermédiaires [{lat,lng,address}], 3 au plus
   paymentMethod   PaymentMethod
   isPaid          Boolean    @default(false)
   startedAt       DateTime?

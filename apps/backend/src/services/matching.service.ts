@@ -1,5 +1,6 @@
 import { prisma } from '../lib/prisma';
 import type { Server } from 'socket.io';
+import { storedStops } from '../lib/rideStops';
 
 // Rayons de recherche (km) par type de service, et paliers d'élargissement.
 // Si personne n'accepte dans le rayon initial, on élargit automatiquement.
@@ -231,6 +232,7 @@ export function rideRequestPayload(ride: RideRow) {
     duration: ride.duration,
     passengerCount: ride.passengerCount,
     luggageSize: ride.luggageSize,
+    stops: storedStops(ride.stops),
   };
 }
 

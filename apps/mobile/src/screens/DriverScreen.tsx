@@ -27,6 +27,8 @@ interface RideRequest {
   rideId: string;
   pickup: { lat: number; lng: number; address: string };
   dropoff: { lat: number; lng: number; address: string };
+  /** Arrêts en chemin demandés par le passager (dans l'ordre du trajet). */
+  stops?: { lat: number; lng: number; address: string }[];
   estimatedPrice: number;
   proposedPrice?: number;
   vehicleType: string;
@@ -95,6 +97,8 @@ interface ActiveJob {
   passengerPhone?: string;
   pickupCoords?: { lat: number; lng: number };
   dropoffCoords?: { lat: number; lng: number };
+  /** Arrêts en chemin (course avec détour) : le chauffeur s'arrête à chacun, dans l'ordre. */
+  stops?: { lat: number; lng: number; address: string }[];
 }
 
 export default function DriverScreen({ navigation }: { navigation: any }) {
@@ -216,6 +220,7 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
         passengerPhone: d.passengerPhone || undefined,
         pickupCoords: d.pickup ? { lat: d.pickup.lat, lng: d.pickup.lng } : undefined,
         dropoffCoords: d.dropoff ? { lat: d.dropoff.lat, lng: d.dropoff.lng } : undefined,
+        stops: Array.isArray(d.stops) ? d.stops : undefined,
       });
       setRideRequests([]);
       setSentOffers({});
@@ -355,6 +360,7 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
         passengerPhone,
         pickupCoords: { lat: request.pickup.lat, lng: request.pickup.lng },
         dropoffCoords: { lat: request.dropoff.lat, lng: request.dropoff.lng },
+        stops: Array.isArray(ride?.stops) ? ride.stops : request.stops,
       });
       setRideRequests([]);
       setSentOffers({});
@@ -579,6 +585,15 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
               <View style={[styles.dot, { backgroundColor: colors.success }]} />
               <Text style={styles.routeText}>{activeJob.pickupAddress}</Text>
             </View>
+            {(activeJob.stops || []).map((stop, index) => (
+              <React.Fragment key={`stop-${index}`}>
+                <View style={styles.routeLine} />
+                <View style={styles.routePoint}>
+                  <View style={[styles.dot, { backgroundColor: colors.secondary }]} />
+                  <Text style={styles.routeText}>🛑 Arrêt {index + 1} : {stop.address}</Text>
+                </View>
+              </React.Fragment>
+            ))}
             <View style={styles.routeLine} />
             <View style={styles.routePoint}>
               <View style={[styles.dot, { backgroundColor: colors.error }]} />
@@ -730,6 +745,11 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
                       <Text style={styles.requestRoute}>
                         {item.pickup.address} → {item.dropoff.address}
                       </Text>
+                      {!!item.stops?.length && (
+                        <Text style={styles.requestDetails}>
+                          🛑 {item.stops.length} arrêt{item.stops.length > 1 ? 's' : ''} en chemin : {item.stops.map((s) => s.address).join(' → ')}
+                        </Text>
+                      )}
                       <Text style={styles.requestDetails}>
                         {item.distance.toFixed(1)} km • {item.duration} min • {item.vehicleType}
                       </Text>

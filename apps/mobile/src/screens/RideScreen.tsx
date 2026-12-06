@@ -55,6 +55,11 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
   const [landmark, setLandmark] = useState(''); // repère / indication pour la DESTINATION
   const [pickupLandmark, setPickupLandmark] = useState(''); // repère pour le point de DÉPART
   const [showDestPicker, setShowDestPicker] = useState(false);
+  // Arrêts intermédiaires (détour : on dépose ou on récupère quelqu'un en chemin), 3 au plus
+  const MAX_STOPS = 3;
+  const [stops, setStops] = useState<{ lat: number; lng: number; address: string }[]>([]);
+  // Arrêt en cours de choix : son index (= stops.length pour un nouvel arrêt), null = fermé
+  const [stopEditIndex, setStopEditIndex] = useState<number | null>(null);
   const [selectedVehicle, setSelectedVehicle] = useState<VehicleType>(route?.params?.vehicleType || 'MOTO');
   const [selectedPayment, setSelectedPayment] = useState<PaymentMethod>('WALLET');
   const [proposedPrice, setProposedPrice] = useState('');
@@ -350,6 +355,20 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
     setShowDestPicker(false);
   };
 
+  const onStopPicked = (place: PickedPlace) => {
+    if (stopEditIndex === null) return;
+    const stop = { lat: place.lat, lng: place.lng, address: place.label };
+    setStops((prev) => {
+      const next = [...prev];
+      if (stopEditIndex >= next.length) next.push(stop);
+      else next[stopEditIndex] = stop;
+      return next.slice(0, MAX_STOPS);
+    });
+    setStopEditIndex(null);
+  };
+
+  const removeStop = (index: number) => setStops((prev) => prev.filter((_, i) => i !== index));
+
   const handleGetEstimates = async () => {
     if (!pickupLocated) {
       Alert.alert(
@@ -367,7 +386,12 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
       return;
     }
     // La destination vient déjà du sélecteur (coordonnées exactes) : pas de géocodage incertain
-    await getAllEstimates(pickup, dropoff);
+    try {
+      await getAllEstimates(pickup, dropoff, stops);
+    } catch (error: any) {
+      Alert.alert('Tarifs indisponibles', error?.response?.data?.message || 'Impossible de calculer les tarifs. Vérifiez votre connexion et réessayez.');
+      return;
+    }
     setStep('vehicle');
   };
 
@@ -404,6 +428,7 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
       await createRide({
         pickup: { ...pickup, address: pickupWithLandmark },
         dropoff: { ...dropoff, address: dropoffWithLandmark },
+        stops,
         vehicleType: selectedVehicle,
         paymentMethod: methodToSend,
         proposedPrice: proposedPrice ? parseFloat(proposedPrice) : undefined,
@@ -561,6 +586,46 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
           accessibilityLabel="Repère du point de départ"
         />
 
+        {/* Arrêts en chemin : un détour pour déposer ou récupérer quelqu'un avant la destination */}
+        {stops.map((stop, index) => (
+          <View key={`${index}-${stop.lat}-${stop.lng}`} style={styles.inputContainer}>
+            <View style={styles.dotStop} />
+            <TouchableOpacity
+              style={styles.destBtn}
+              onPress={() => setStopEditIndex(index)}
+              accessibilityLabel={`Modifier l'arrêt ${index + 1}`}
+              accessibilityRole="button"
+            >
+              <Text style={styles.destBtnText} numberOfLines={1}>
+                Arrêt {index + 1} : {stop.address}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.stopRemove}
+              onPress={() => removeStop(index)}
+              accessibilityLabel={`Retirer l'arrêt ${index + 1}`}
+              accessibilityRole="button"
+            >
+              <Text style={styles.stopRemoveText}>✕</Text>
+            </TouchableOpacity>
+          </View>
+        ))}
+        {stops.length < MAX_STOPS && (
+          <TouchableOpacity
+            style={styles.myLocationBtn}
+            onPress={() => setStopEditIndex(stops.length)}
+            accessibilityLabel="Ajouter un arrêt en chemin"
+            accessibilityRole="button"
+          >
+            <Text style={styles.myLocationText}>➕ Ajouter un arrêt en chemin (détour)</Text>
+          </TouchableOpacity>
+        )}
+        {stops.length > 0 && (
+          <Text style={styles.stopsHint}>
+            Le chauffeur passera par vos arrêts dans cet ordre. Le prix est calculé sur tout l'itinéraire.
+          </Text>
+        )}
+
         {/* Destination : choisie sur la carte (pas de saisie d'adresse postale) */}
         <View style={styles.inputContainer}>
           <View style={styles.dotRed} />
@@ -609,6 +674,19 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
           onClose={() => setShowPickupPicker(false)}
         />
 
+        {/* Sélecteur d'un arrêt en chemin */}
+        <DestinationPicker
+          visible={stopEditIndex !== null}
+          initialCenter={
+            stopEditIndex !== null && stops[stopEditIndex]
+              ? { lat: stops[stopEditIndex].lat, lng: stops[stopEditIndex].lng }
+              : pickupCoords
+          }
+          title={stopEditIndex !== null ? `Choisir l'arrêt ${stopEditIndex + 1}` : 'Choisir un arrêt'}
+          onConfirm={onStopPicked}
+          onClose={() => setStopEditIndex(null)}
+        />
+
         {/* Sélecteur de destination plein écran (carte OSM + recherche) */}
         <DestinationPicker
           visible={showDestPicker}
@@ -625,6 +703,11 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
     return (
       <View style={[styles.container, safeTop, { paddingBottom: insets.bottom + spacing.md }]}>
         <Text style={styles.title}>Choisir votre véhicule</Text>
+        {stops.length > 0 && (
+          <Text style={styles.stopsHint}>
+            🛑 {stops.length} arrêt{stops.length > 1 ? 's' : ''} en chemin : prix calculé sur tout l'itinéraire.
+          </Text>
+        )}
 
         <FlatList
           data={vehicleOptions}
@@ -683,6 +766,12 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
         <View style={styles.summaryCard}>
           <Text style={styles.summaryLabel}>De:</Text>
           <Text style={styles.summaryValue}>{pickupAddress}</Text>
+          {stops.map((stop, index) => (
+            <React.Fragment key={`sum-${index}`}>
+              <Text style={styles.summaryLabel}>Arrêt {index + 1}:</Text>
+              <Text style={styles.summaryValue}>{stop.address}</Text>
+            </React.Fragment>
+          ))}
           <Text style={styles.summaryLabel}>À:</Text>
           <Text style={styles.summaryValue}>{dropoffAddress}</Text>
           <Text style={styles.summaryLabel}>Véhicule:</Text>
@@ -993,6 +1082,12 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
           {currentRide?.status === 'IN_PROGRESS' && '🛣️ En course'}
         </Text>
 
+        {!!currentRide?.stops?.length && (
+          <Text style={styles.stopsHint}>
+            🛑 Arrêts : {currentRide.stops.map((s, i) => `${i + 1}. ${s.address}`).join('  •  ')}
+          </Text>
+        )}
+
         {currentRide?.driver && (
           <View style={styles.driverInfo}>
             <Text style={styles.driverName}>
@@ -1195,6 +1290,27 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     backgroundColor: colors.success,
     marginRight: spacing.sm,
+  },
+  dotStop: {
+    width: 12,
+    height: 12,
+    borderRadius: 3,
+    backgroundColor: colors.secondary,
+    marginRight: spacing.sm,
+  },
+  stopRemove: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  stopRemoveText: {
+    fontSize: typography.md,
+    color: colors.error,
+    fontWeight: '800',
+  },
+  stopsHint: {
+    fontSize: typography.xs,
+    color: colors.textSecondary,
+    marginBottom: spacing.sm,
   },
   dotRed: {
     width: 12,

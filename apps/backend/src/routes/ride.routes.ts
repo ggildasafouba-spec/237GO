@@ -14,6 +14,7 @@ import {
   getPricingSettings, getCommissionRate, computeRideQuote, estimateDurationMin, peakStatus, peakWindowLabel,
 } from '../lib/pricingSettings';
 import { computeHotZones } from '../lib/hotZones';
+import { parseStops, storedStops, routeDistanceKm, MAX_STOPS, STOP_WAIT_MIN } from '../lib/rideStops';
 
 const router = Router();
 
@@ -27,6 +28,7 @@ router.post(
     body('dropoffLat').isFloat(),
     body('dropoffLng').isFloat(),
     body('vehicleType').isIn(['MOTO', 'CAR_ECONOMY', 'CAR_COMFORT', 'CAR_VIP']),
+    body('stops').optional({ nullable: true }).isArray({ max: MAX_STOPS }).withMessage(`Au plus ${MAX_STOPS} arrêts`),
   ],
   async (req: AuthRequest, res: Response) => {
     try {
@@ -36,10 +38,14 @@ router.post(
       }
 
       const { pickupLat, pickupLng, dropoffLat, dropoffLng, vehicleType } = req.body;
+      const stops = parseStops(req.body.stops);
+      if (!stops) {
+        return res.status(400).json({ success: false, message: `Arrêts invalides (${MAX_STOPS} au plus, avec position et adresse)` });
+      }
 
-      // Calcul de distance (Haversine)
-      const distance = calculateDistance(pickupLat, pickupLng, dropoffLat, dropoffLng);
-      const duration = estimateDurationMin(distance); // estimation grossière: 3 min/km
+      // Distance de tout l'itinéraire (départ -> arrêts -> arrivée), en ligne droite entre chaque point
+      const distance = routeDistanceKm({ lat: pickupLat, lng: pickupLng }, stops, { lat: dropoffLat, lng: dropoffLng }, calculateDistance);
+      const duration = estimateDurationMin(distance) + stops.length * STOP_WAIT_MIN; // 3 min/km + attente à chaque arrêt
 
       // Tarification par type de véhicule (en XAF) : réglages de l'admin, voir lib/pricingSettings.ts
       const settings = await getPricingSettings();
@@ -56,6 +62,7 @@ router.post(
           minFare: settings.tariffs[vehicleType as keyof typeof settings.tariffs].minFare,
           // Course vers un aéroport : nom de l'aéroport (prix fixe), sinon null
           airport,
+          stops: stops.length,
           currency: 'XAF',
           vehicleType,
         },
@@ -83,12 +90,18 @@ router.post(
     body('proposedPrice').optional().isFloat({ min: 0 }),
     body('passengerCount').optional().isInt({ min: 1, max: 4 }),
     body('luggageSize').optional().isIn(['NONE', 'SMALL', 'LARGE']),
+    body('stops').optional({ nullable: true }).isArray({ max: MAX_STOPS }).withMessage(`Au plus ${MAX_STOPS} arrêts`),
   ],
   async (req: AuthRequest, res: Response) => {
     try {
       const errors = validationResult(req);
       if (!errors.isEmpty()) {
         return res.status(400).json({ success: false, errors: errors.array() });
+      }
+
+      const stops = parseStops(req.body.stops);
+      if (!stops) {
+        return res.status(400).json({ success: false, message: `Arrêts invalides (${MAX_STOPS} au plus, avec position et adresse)` });
       }
 
       const {
@@ -99,8 +112,8 @@ router.post(
       } = req.body;
 
       // Calcul du prix estimé (même calcul que /estimate : un seul endroit, lib/pricingSettings.ts)
-      const distance = calculateDistance(pickupLat, pickupLng, dropoffLat, dropoffLng);
-      const duration = estimateDurationMin(distance);
+      const distance = routeDistanceKm({ lat: pickupLat, lng: pickupLng }, stops, { lat: dropoffLat, lng: dropoffLng }, calculateDistance);
+      const duration = estimateDurationMin(distance) + stops.length * STOP_WAIT_MIN;
       const { price: estimatedPrice } = computeRideQuote(
         await getPricingSettings(), vehicleType, distance, duration, { lat: dropoffLat, lng: dropoffLng }
       );
@@ -122,6 +135,7 @@ router.post(
           paymentMethod,
           passengerCount: passengerCount || 1,
           luggageSize: luggageSize || 'NONE',
+          stops: stops.length > 0 ? stops : undefined,
         },
       });
 
@@ -152,6 +166,7 @@ router.post(
           duration,
           passengerCount: passengerCount || 1,
           luggageSize: luggageSize || 'NONE',
+          stops,
         },
       });
 
@@ -633,6 +648,7 @@ router.post(
         price: assigned.price,
         pickup: { lat: ride.pickupLat, lng: ride.pickupLng, address: ride.pickupAddress },
         dropoff: { lat: ride.dropoffLat, lng: ride.dropoffLng, address: ride.dropoffAddress },
+        stops: storedStops(ride.stops),
         passengerPhone: assigned.ride.passenger?.phone ?? null,
       });
       await sendPushNotification({
