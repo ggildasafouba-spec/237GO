@@ -125,6 +125,7 @@ export async function anonymizeAccount(userId: string, forfeitedBalance: number)
         licenseNumber: ANON, cniNumber: ANON, vehiclePlate: ANON,
         licensePhoto: null, cniPhoto: null, vehiclePhoto: null, registrationPhoto: null, insurancePhoto: null, inspectionPhoto: null,
         aiVerification: Prisma.DbNull, aiVerifiedAt: null, // l'avis de l'IA sur les documents est supprimé avec eux
+        adminCorrections: Prisma.DbNull, // et l'historique des corrections (il contient d'anciens numéros)
       },
     });
 

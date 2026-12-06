@@ -25,6 +25,7 @@ interface DriverProfile {
   /** Dernier avis de l'IA sur les documents, enregistré par le serveur (vide = jamais analysé). */
   aiVerification?: AiVerification | null;
   aiVerifiedAt?: string | null;
+  adminCorrections?: { at: string; field: 'licenseNumber' | 'cniNumber'; from: string | null; to: string }[] | null;
   user: { firstName: string; lastName: string; phone: string };
 }
 
@@ -133,6 +134,77 @@ export default function Drivers() {
     }
   };
 
+  // Correction d'un numéro (permis / CNI) saisi de travers par le chauffeur
+  const [editing, setEditing] = useState<{ id: string; field: 'licenseNumber' | 'cniNumber'; value: string } | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const saveNumber = async () => {
+    if (!editing || savingEdit) return;
+    const current = drivers.find((d) => d.id === editing.id);
+    const value = editing.value.trim();
+    if (!current || value === current[editing.field]) {
+      setEditing(null);
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const res = await api.patch(`/admin/drivers/${editing.id}/numbers`, { [editing.field]: value });
+      const { licenseNumber, cniNumber, adminCorrections } = res.data.data;
+      // Le serveur efface l'ancienne analyse IA (elle portait sur l'ancien numéro)
+      setDrivers((prev) =>
+        prev.map((d) =>
+          d.id === editing.id ? { ...d, licenseNumber, cniNumber, adminCorrections, aiVerification: null, aiVerifiedAt: null } : d
+        )
+      );
+      setEditing(null);
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Erreur');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const numberRow = (driver: DriverProfile, field: 'licenseNumber' | 'cniNumber', label: string) => {
+    const isEditing = editing?.id === driver.id && editing.field === field;
+    return (
+      <div style={styles.detail}>
+        <span style={styles.detailLabel}>{label}</span>
+        {isEditing ? (
+          <span style={styles.editBox}>
+            <input
+              autoFocus
+              maxLength={40}
+              value={editing!.value}
+              disabled={savingEdit}
+              onChange={(e) => setEditing({ ...editing!, value: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') saveNumber();
+                if (e.key === 'Escape') setEditing(null);
+              }}
+              style={styles.editInput}
+            />
+            <button type="button" title="Enregistrer" disabled={savingEdit} onClick={saveNumber} style={styles.editBtn}>✓</button>
+            <button type="button" title="Annuler" disabled={savingEdit} onClick={() => setEditing(null)} style={styles.editBtn}>✕</button>
+          </span>
+        ) : (
+          <span>
+            {driver[field]}
+            {driver[field] !== 'supprimé' && (
+              <button
+                type="button"
+                title="Corriger ce numéro"
+                onClick={() => setEditing({ id: driver.id, field, value: driver[field] })}
+                style={styles.editBtn}
+              >
+                ✏️
+              </button>
+            )}
+          </span>
+        )}
+      </div>
+    );
+  };
+
   const formatAiDate = (iso?: string | null) =>
     iso
       ? new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -198,8 +270,16 @@ export default function Drivers() {
                             {driver.hasAirConditioning ? 'Oui' : 'Non'}{rule?.ac ? ' (requise)' : ''} {acOk ? '✓' : '✗'}
                           </span>
                         </div>
-                        <div style={styles.detail}><span style={styles.detailLabel}>Permis</span><span>{driver.licenseNumber}</span></div>
-                        <div style={styles.detail}><span style={styles.detailLabel}>CNI</span><span>{driver.cniNumber}</span></div>
+                        {numberRow(driver, 'licenseNumber', 'Permis')}
+                        {numberRow(driver, 'cniNumber', 'CNI')}
+                        {driver.adminCorrections && driver.adminCorrections.length > 0 && (() => {
+                          const last = driver.adminCorrections[driver.adminCorrections.length - 1];
+                          return (
+                            <div style={styles.correctionLine}>
+                              ✏️ Dernière correction : {last.field === 'cniNumber' ? 'CNI' : 'Permis'}, le {formatAiDate(last.at)}
+                            </div>
+                          );
+                        })()}
                         <div style={styles.detail}><span style={styles.detailLabel}>Courses</span><span>{driver.totalTrips}</span></div>
                         <div style={styles.detail}><span style={styles.detailLabel}>Note</span><span>⭐ {driver.averageRating > 0 ? driver.averageRating.toFixed(1) : 'N/A'}</span></div>
                       </div>
@@ -347,6 +427,10 @@ const styles: Record<string, React.CSSProperties> = {
   aiReason: { color: '#BF360C', fontWeight: 600, marginTop: 2 },
   aiRedoBtn: { marginTop: 10, padding: '6px 10px', backgroundColor: 'transparent', color: '#5E35B1', border: '1px solid #B39DDB', borderRadius: 6, fontWeight: 600, fontSize: 12, cursor: 'pointer' },
   aiLine: { color: '#424242', marginTop: 2 },
+  editBox: { display: 'inline-flex', alignItems: 'center', gap: 4 },
+  editInput: { width: 130, padding: '3px 6px', fontSize: 13, border: '1px solid #B0BEC5', borderRadius: 4 },
+  editBtn: { marginLeft: 6, padding: '0 4px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 13 },
+  correctionLine: { fontSize: 11, color: '#9E9E9E', fontStyle: 'italic' },
   aiNote: { fontSize: 11, color: '#9E9E9E', marginTop: 6, fontStyle: 'italic' },
   docThumb: { display: 'flex', flexDirection: 'column', alignItems: 'center', textDecoration: 'none', color: '#757575' },
   docImg: { width: 70, height: 50, objectFit: 'cover', borderRadius: 6, border: '1px solid #e0e0e0' },

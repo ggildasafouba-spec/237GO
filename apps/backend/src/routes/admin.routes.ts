@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { authenticate, authorize, AuthRequest, invalidateUserCache } from '../middleware/auth.middleware';
 import { revokeAllSessions } from '../lib/session';
@@ -452,6 +453,76 @@ router.patch('/drivers/:id/verify', async (req: AuthRequest, res: Response) => {
     }
 
     res.json({ success: true, message: `Chauffeur ${status === 'VERIFIED' ? 'approuvé' : 'rejeté'}` });
+  } catch {
+    res.status(500).json({ success: false, message: 'Erreur' });
+  }
+});
+
+// Corriger les numéros de permis / CNI d'un chauffeur (faute de frappe à la saisie)
+router.patch('/drivers/:id/numbers', async (req: AuthRequest, res: Response) => {
+  try {
+    const NUMBER_RE = /^[\p{L}\p{N}][\p{L}\p{N} \-\/.]*$/u;
+    const labels: Record<string, string> = { licenseNumber: 'Permis', cniNumber: 'CNI' };
+    const body = req.body || {};
+    const changes: Record<string, string> = {};
+    for (const field of ['licenseNumber', 'cniNumber']) {
+      if (body[field] === undefined) continue;
+      if (typeof body[field] !== 'string') {
+        return res.status(400).json({ success: false, message: `${labels[field]} : valeur invalide` });
+      }
+      const value = body[field].trim();
+      if (value.length < 3 || value.length > 40 || !NUMBER_RE.test(value)) {
+        return res.status(400).json({ success: false, message: `${labels[field]} : 3 à 40 caractères (lettres, chiffres, espace, - / .)` });
+      }
+      changes[field] = value;
+    }
+    if (Object.keys(changes).length === 0) {
+      return res.status(400).json({ success: false, message: 'Aucun numéro à corriger' });
+    }
+
+    const profile = await prisma.driverProfile.findUnique({
+      where: { id: req.params.id },
+      select: { userId: true, licenseNumber: true, cniNumber: true, adminCorrections: true },
+    });
+    if (!profile) return res.status(404).json({ success: false, message: 'Chauffeur non trouvé' });
+    if (profile.licenseNumber === 'supprimé') {
+      return res.status(409).json({ success: false, message: 'Compte supprimé : correction impossible' });
+    }
+
+    const at = new Date().toISOString();
+    const entries: any[] = [];
+    for (const [field, to] of Object.entries(changes)) {
+      const from = (profile as any)[field] ?? null;
+      if (from !== to) entries.push({ at, by: req.user!.id, field, from, to });
+    }
+    if (entries.length === 0) {
+      return res.status(400).json({ success: false, message: 'Aucun changement : les numéros sont identiques' });
+    }
+
+    const previous = Array.isArray(profile.adminCorrections) ? (profile.adminCorrections as any[]) : [];
+    const data: any = {
+      adminCorrections: [...previous, ...entries].slice(-20),
+      // L'ancienne analyse IA ne correspond plus aux numéros : à refaire
+      aiVerification: Prisma.DbNull,
+      aiVerifiedAt: null,
+    };
+    for (const e of entries) data[e.field] = e.to;
+
+    const updated = await prisma.driverProfile.update({
+      where: { id: req.params.id },
+      data,
+      select: { licenseNumber: true, cniNumber: true, adminCorrections: true },
+    });
+
+    console.log(`[admin] numéros corrigés (${entries.map((e) => e.field).join(', ')}) chauffeur ${req.params.id}`);
+    await sendPushNotification({
+      userId: profile.userId,
+      title: 'Vos informations ont été corrigées',
+      body: 'L\'équipe 237GO a corrigé un numéro de vos documents chauffeur. Vérifiez votre profil.',
+      type: 'driver',
+    }).catch(() => {});
+
+    res.json({ success: true, data: updated, message: 'Numéros corrigés' });
   } catch {
     res.status(500).json({ success: false, message: 'Erreur' });
   }

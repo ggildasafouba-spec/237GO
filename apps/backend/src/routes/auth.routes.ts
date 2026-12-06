@@ -622,7 +622,7 @@ router.get('/me', authenticate, async (req: AuthRequest, res: Response) => {
     // L'avis de l'IA sur les documents est réservé à l'administration : jamais renvoyé au chauffeur
     // (il révélerait ce que le contrôle anti-fraude repère).
     const ownDriverProfile = user.driverProfile
-      ? (({ aiVerification: _ai, aiVerifiedAt: _aiAt, ...rest }) => rest)(user.driverProfile)
+      ? (({ aiVerification: _ai, aiVerifiedAt: _aiAt, adminCorrections: _fix, ...rest }) => rest)(user.driverProfile)
       : null;
 
     // Documents d'identité : liens temporaires (jamais l'adresse permanente du fichier)
