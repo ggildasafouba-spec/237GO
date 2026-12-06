@@ -222,7 +222,7 @@ export default function LoginScreen({ navigation }: { navigation: any }) {
   };
 
   return (
-    <LinearGradient colors={gradients.dark} style={{ flex: 1 }}>
+    <LinearGradient colors={gradients.dark} style={webFullHeight}>
     <KeyboardAvoidingView
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -232,7 +232,7 @@ export default function LoginScreen({ navigation }: { navigation: any }) {
           styles.scrollContent,
           // Sur le web, marge basse généreuse : le bouton « S'inscrire » doit pouvoir
           // remonter au-dessus du clavier du téléphone.
-          { paddingTop: safe.insets.top, paddingBottom: safe.insets.bottom + (Platform.OS === 'web' ? 160 : 0) },
+          { paddingTop: safe.insets.top, paddingBottom: safe.insets.bottom + (Platform.OS === 'web' ? 48 : 0) },
         ]}
         keyboardShouldPersistTaps="handled"
       >
@@ -547,6 +547,12 @@ export default function LoginScreen({ navigation }: { navigation: any }) {
     </LinearGradient>
   );
 }
+
+// Sur le web (navigateur de téléphone), le conteneur de page grandit avec son contenu :
+// sans hauteur imposée, le formulaire dépassait l'écran et la page ne défilait pas jusqu'au bouton.
+// 100dvh = hauteur réellement visible (hors barre d'adresse, réduite par le clavier).
+const webFullHeight: any =
+  Platform.OS === 'web' ? { flex: 1, height: '100dvh', maxHeight: '100dvh', overflow: 'hidden' } : { flex: 1 };
 
 const styles = StyleSheet.create({
   container: {
