@@ -102,7 +102,9 @@ export default function Drivers() {
         )
       );
     } catch (err: any) {
-      alert(err.response?.data?.message || "L'analyse IA a échoué");
+      // Si l'IA a répondu de travers, on montre ce qu'elle a dit : c'est ce qui permet de comprendre pourquoi
+      const data = err.response?.data;
+      alert((data?.message || "L'analyse IA a échoué") + (data?.detail ? `\n\nRéponse de l'IA :\n${data.detail}` : ''));
     } finally {
       setAiLoadingId(null);
     }

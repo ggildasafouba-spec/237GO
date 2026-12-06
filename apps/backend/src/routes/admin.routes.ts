@@ -17,7 +17,7 @@ const signMerchantDocs = <T extends { userId: string }>(m: T): T => withSignedDo
 const signVehicleDocs = <T extends { ownerId: string }>(v: T): T => withSignedDocs(v, v.ownerId, VEHICLE_DOC_FIELDS);
 import { releaseFunds, refundFunds } from '../services/escrow.service';
 import { sendPushNotification } from '../services/notification.service';
-import { aiVision, aiChat, isAiConfigured, parseAiJson } from '../services/ai.service';
+import { aiVision, aiChat, isAiConfigured, parseAiJson, parseAiConfidence, AiResponseError } from '../services/ai.service';
 import { importMenu } from '../lib/menuImport';
 import { AppError } from '../middleware/error.middleware';
 import { getPricingSettings, getCommissionRate, validatePricingInput, savePricingSettings } from '../lib/pricingSettings';
@@ -1006,8 +1006,22 @@ router.post('/drivers/:id/ai-verify', async (req: AuthRequest, res: Response) =>
       'Tu vérifies : la lisibilité, le type de document, la cohérence du nom, les signes de falsification évidents. ' +
       'Tu réponds UNIQUEMENT en JSON valide, sans texte autour.';
 
-    // Analyser le permis
+    // Une réponse de l'IA sans note de confiance est inexploitable (texte libre, refus, JSON cassé) :
+    // on ne l'enregistre PAS, sinon le chauffeur apparaîtrait « analysé » avec un avis vide.
+    // On garde ce que l'IA a répondu pour l'afficher à l'administrateur (et dans les journaux).
     const analyses: Record<string, unknown> = {};
+    const failures: string[] = [];
+    const readReply = (label: string, raw: string): Record<string, any> | null => {
+      const parsed = parseAiJson<Record<string, any>>(raw);
+      const confidence = parseAiConfidence(parsed?.confidence);
+      if (!parsed || confidence === null) {
+        const excerpt = raw.replace(/\s+/g, ' ').trim().slice(0, 200) || '(réponse vide)';
+        console.error(`AI verify : réponse inexploitable pour ${label} (${raw.length} caractères) : ${excerpt.slice(0, 120)}`);
+        failures.push(`${label} : ${excerpt}`);
+        return null;
+      }
+      return { ...parsed, confidence };
+    };
 
     if (profile.licensePhoto) {
       const prompt =
@@ -1015,7 +1029,8 @@ router.post('/drivers/:id/ai-verify', async (req: AuthRequest, res: Response) =>
         `Le chauffeur déclaré est "${fullName}", numéro de permis "${profile.licenseNumber}". ` +
         `Réponds en JSON: {"isLicense": bool, "readable": bool, "nameMatches": bool|null, "concerns": "texte court", "confidence": 0-100}`;
       const raw = await aiVision({ system, prompt, imageUrl: signedDocUrl(profile.licensePhoto, profile.userId) || '' });
-      analyses.license = parseAiJson(raw) || { raw };
+      const reply = readReply('Permis', raw);
+      if (reply) analyses.license = reply;
     }
 
     if (profile.cniPhoto) {
@@ -1024,17 +1039,20 @@ router.post('/drivers/:id/ai-verify', async (req: AuthRequest, res: Response) =>
         `La personne déclarée est "${fullName}", numéro CNI "${profile.cniNumber}". ` +
         `Réponds en JSON: {"isCni": bool, "readable": bool, "nameMatches": bool|null, "concerns": "texte court", "confidence": 0-100}`;
       const raw = await aiVision({ system, prompt, imageUrl: signedDocUrl(profile.cniPhoto, profile.userId) || '' });
-      analyses.cni = parseAiJson(raw) || { raw };
+      const reply = readReply('CNI', raw);
+      if (reply) analyses.cni = reply;
     }
 
-    // Une réponse de l'IA sans note de confiance est inexploitable (texte libre, JSON cassé) :
-    // on ne l'enregistre PAS, sinon le chauffeur apparaîtrait « analysé » avec un avis vide.
+    if (failures.length > 0) {
+      return res.status(502).json({
+        success: false,
+        message: 'L\'IA n\'a pas donné de réponse exploitable. Réessayez dans un instant.',
+        detail: failures.join(' | '),
+      });
+    }
+
     const lic = analyses.license as any;
     const cni = analyses.cni as any;
-    const analysed = [lic, cni].filter((a) => a !== undefined);
-    if (analysed.some((a) => typeof a?.confidence !== 'number')) {
-      return res.status(502).json({ success: false, message: 'L\'IA n\'a pas donné de réponse exploitable. Réessayez dans un instant.' });
-    }
 
     // Recommandation globale
     const avgConfidence = [lic?.confidence, cni?.confidence].filter((c) => typeof c === 'number');
@@ -1061,6 +1079,10 @@ router.post('/drivers/:id/ai-verify', async (req: AuthRequest, res: Response) =>
     });
   } catch (error: any) {
     console.error('AI verify error:', error.message);
+    // L'IA a répondu sans texte (refus, blocage de sécurité, réponse coupée) : on l'explique
+    if (error instanceof AiResponseError) {
+      return res.status(502).json({ success: false, message: 'L\'IA n\'a pas donné de réponse exploitable. Réessayez dans un instant.', detail: error.message });
+    }
     res.status(500).json({ success: false, message: 'Erreur lors de l\'analyse IA' });
   }
 });

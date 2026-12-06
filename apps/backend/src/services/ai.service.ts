@@ -318,11 +318,22 @@ async function geminiPostWithRetry(payload: GeminiPayload): Promise<any> {
   throw lastError;
 }
 
+/** L'IA a répondu, mais sans texte exploitable (refus, blocage de sécurité, réponse coupée). */
+export class AiResponseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AiResponseError';
+  }
+}
+
 async function geminiVision(system: string, prompt: string, imageUrl: string, maxTokens: number): Promise<string> {
   // Télécharger et encoder l'image en base64 (inline data)
   const { data, contentType } = await fetchImageBase64(imageUrl);
 
-  const response = await geminiPostWithRetry({
+  // Comme pour le chat : les modèles Gemini récents « réfléchissent » avant de répondre, et cette
+  // réflexion est comptée dans maxOutputTokens. Sans ce réglage, la réponse JSON pouvait être
+  // coupée en plein milieu (donc illisible) avant même d'être écrite.
+  const response = await geminiPostWithRetry((model: string, withThinkingConfig: boolean) => ({
     systemInstruction: { parts: [{ text: system }] },
     contents: [
       {
@@ -333,10 +344,25 @@ async function geminiVision(system: string, prompt: string, imageUrl: string, ma
         ],
       },
     ],
-    generationConfig: { maxOutputTokens: maxTokens },
-  });
+    generationConfig: {
+      maxOutputTokens: maxTokens + 512,
+      ...(withThinkingConfig ? geminiLowThinking(model) : {}),
+    },
+  }));
 
-  return response?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  // Texte de la réponse uniquement (pas les « pensées »), toutes parties jointes
+  const candidate = response?.candidates?.[0];
+  const parts: Array<{ text?: string; thought?: boolean }> = candidate?.content?.parts || [];
+  const text = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join('').trim();
+  if (!text) {
+    // Pas de texte : on dit POURQUOI (blocage de sécurité, réponse coupée...) au lieu de renvoyer du vide
+    const blocked = response?.promptFeedback?.blockReason;
+    const finish = candidate?.finishReason;
+    throw new AiResponseError(
+      `L'IA n'a rien répondu (${blocked ? `bloqué : ${blocked}` : finish ? `fin : ${finish}` : 'réponse vide'}).`
+    );
+  }
+  return text;
 }
 
 // ========== HELPERS ==========
@@ -347,6 +373,21 @@ async function fetchImageBase64(url: string): Promise<{ data: string; contentTyp
   const contentType = typeof rawType === 'string' ? rawType : 'image/jpeg';
   const data = Buffer.from(res.data, 'binary').toString('base64');
   return { data, contentType };
+}
+
+/**
+ * Note de confiance donnée par l'IA, ramenée à un nombre de 0 à 100 (ou null si inutilisable).
+ * Accepte 92, "92", "92 %", "92,5" et une fraction (0,92 = 92 %) : les modèles ne respectent pas
+ * toujours l'échelle demandée.
+ */
+export function parseAiConfidence(value: unknown): number | null {
+  const n = typeof value === 'number'
+    ? value
+    : typeof value === 'string'
+      ? parseFloat(value.replace('%', '').replace(',', '.').trim())
+      : NaN;
+  if (!Number.isFinite(n) || n < 0 || n > 100) return null;
+  return n > 0 && n < 1 ? Math.round(n * 100) : Math.round(n);
 }
 
 /**
