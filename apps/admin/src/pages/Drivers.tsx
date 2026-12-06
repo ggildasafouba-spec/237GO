@@ -34,7 +34,11 @@ interface AiDocCheck {
 }
 
 interface AiVerification {
+  /** 2 = règle actuelle ; absent = avis enregistré avec l'ancienne règle (à refaire). */
+  version?: number;
   recommendation: 'APPROVE' | 'REVIEW';
+  /** Ce qui empêche de recommander l'approbation (vide = rien à signaler). */
+  reasons?: string[];
   meanConfidence: number;
   analyses?: { license?: AiDocCheck; cni?: AiDocCheck };
 }
@@ -95,10 +99,10 @@ export default function Drivers() {
     setAiLoadingId(id);
     try {
       const res = await api.post(`/admin/drivers/${id}/ai-verify`, {}, { timeout: 90000 });
-      const { analyses, recommendation, meanConfidence, analyzedAt } = res.data.data;
+      const { version, analyses, recommendation, reasons, meanConfidence, analyzedAt } = res.data.data;
       setDrivers((prev) =>
         prev.map((d) =>
-          d.id === id ? { ...d, aiVerification: { analyses, recommendation, meanConfidence }, aiVerifiedAt: analyzedAt } : d
+          d.id === id ? { ...d, aiVerification: { version, analyses, recommendation, reasons, meanConfidence }, aiVerifiedAt: analyzedAt } : d
         )
       );
     } catch (err: any) {
@@ -222,13 +226,25 @@ export default function Drivers() {
                       </div>
                     );
                   }
-                  const ok = ai.recommendation === 'APPROVE';
+                  // Avis enregistré avec l'ancienne règle (sans version) : il ne contrôlait pas le nom ni le numéro
+                  const outdated = ai.version !== 2;
+                  const ok = !outdated && ai.recommendation === 'APPROVE';
                   return (
                     <div style={{ marginBottom: 12 }}>
                       <div style={ok ? styles.aiDone : styles.aiReview}>
                         <div style={{ fontWeight: 700, marginBottom: 6, color: ok ? '#2E7D32' : '#E65100' }}>
-                          {ok ? '✅ Analyse terminée : documents vérifiés par l\'IA' : '🔍 Analyse terminée : à examiner'}
+                          {outdated
+                            ? '⚠️ Ancienne analyse : à refaire'
+                            : ok
+                              ? '✅ Analyse terminée : documents vérifiés par l\'IA'
+                              : '🔍 Analyse terminée : à examiner'}
                         </div>
+                        {outdated && (
+                          <div style={styles.aiLine}>Cette analyse ne comparait pas le nom ni le numéro. Cliquez sur « Réanalyser ».</div>
+                        )}
+                        {!outdated && (ai.reasons || []).map((reason) => (
+                          <div key={reason} style={styles.aiReason}>⚠️ {reason}</div>
+                        ))}
                         <div style={styles.aiLine}>
                           Confiance {ai.meanConfidence} % · analysé le {formatAiDate(driver.aiVerifiedAt)}
                         </div>
@@ -298,6 +314,7 @@ const styles: Record<string, React.CSSProperties> = {
   aiBtn: { width: '100%', padding: 10, backgroundColor: '#EDE7F6', color: '#5E35B1', borderRadius: 6, fontWeight: 700, fontSize: 13, border: 'none', cursor: 'pointer' },
   aiDone: { backgroundColor: '#E8F5E9', border: '1px solid #A5D6A7', borderRadius: 8, padding: 12, fontSize: 13 },
   aiReview: { backgroundColor: '#FFF3E0', border: '1px solid #FFCC80', borderRadius: 8, padding: 12, fontSize: 13 },
+  aiReason: { color: '#BF360C', fontWeight: 600, marginTop: 2 },
   aiRedoBtn: { marginTop: 10, padding: '6px 10px', backgroundColor: 'transparent', color: '#5E35B1', border: '1px solid #B39DDB', borderRadius: 6, fontWeight: 600, fontSize: 12, cursor: 'pointer' },
   aiLine: { color: '#424242', marginTop: 2 },
   aiNote: { fontSize: 11, color: '#9E9E9E', marginTop: 6, fontStyle: 'italic' },

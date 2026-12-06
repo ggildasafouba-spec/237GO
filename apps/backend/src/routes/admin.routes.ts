@@ -981,6 +981,30 @@ router.post('/escrows/:id/refund', async (req: AuthRequest, res: Response) => {
 
 // ========== IA : VÉRIFICATION DES DOCUMENTS CHAUFFEUR ==========
 
+// Consignes communes aux deux documents. « confidence » mesure la certitude de l'IA sur SON analyse,
+// pas la conformité du document : une CNI lue avec 97 % de certitude peut très bien ne pas correspondre.
+const AI_DOC_RULES =
+  'nameMatches : le nom lu sur le document correspond au nom déclaré (null si illisible). ' +
+  'numberMatches : le numéro lu sur le document correspond au numéro déclaré (null si illisible). ' +
+  'hasIssues : true si tu relèves la moindre incohérence, une différence avec les données déclarées ou un signe de falsification. ' +
+  'confidence : ta certitude sur ton analyse, de 0 à 100.';
+
+/** Vrai si l'IA répond « non » (booléen, ou texte « false »/« non »). */
+const aiSaysNo = (v: unknown): boolean => v === false || (typeof v === 'string' && /^(false|non|no)$/i.test(v.trim()));
+const aiSaysYes = (v: unknown): boolean => v === true || (typeof v === 'string' && /^(true|oui|yes)$/i.test(v.trim()));
+
+/** Ce qui empêche de recommander l'approbation d'un document (liste vide = rien à signaler). */
+function docProblems(label: string, d: Record<string, any> | undefined, typeKey: 'isLicense' | 'isCni'): string[] {
+  if (!d) return [];
+  const problems: string[] = [];
+  if (aiSaysNo(d[typeKey])) problems.push(`${label} : ne semble pas être le bon type de document`);
+  if (aiSaysNo(d.readable)) problems.push(`${label} : illisible`);
+  if (aiSaysNo(d.nameMatches)) problems.push(`${label} : le nom ne correspond pas à celui déclaré`);
+  if (aiSaysNo(d.numberMatches)) problems.push(`${label} : le numéro ne correspond pas à celui déclaré`);
+  if (aiSaysYes(d.hasIssues)) problems.push(`${label} : l'IA signale une anomalie`);
+  return problems;
+}
+
 // Analyse par IA les documents d'un chauffeur et renvoie une recommandation
 router.post('/drivers/:id/ai-verify', async (req: AuthRequest, res: Response) => {
   try {
@@ -1027,7 +1051,8 @@ router.post('/drivers/:id/ai-verify', async (req: AuthRequest, res: Response) =>
       const prompt =
         `Analyse cette photo censée être un PERMIS DE CONDUIRE. ` +
         `Le chauffeur déclaré est "${fullName}", numéro de permis "${profile.licenseNumber}". ` +
-        `Réponds en JSON: {"isLicense": bool, "readable": bool, "nameMatches": bool|null, "concerns": "texte court", "confidence": 0-100}`;
+        `Réponds en JSON: {"isLicense": bool, "readable": bool, "nameMatches": bool|null, "numberMatches": bool|null, "hasIssues": bool, "concerns": "texte court", "confidence": 0-100}. ` +
+        AI_DOC_RULES;
       const raw = await aiVision({ system, prompt, imageUrl: signedDocUrl(profile.licensePhoto, profile.userId) || '' });
       const reply = readReply('Permis', raw);
       if (reply) analyses.license = reply;
@@ -1037,7 +1062,8 @@ router.post('/drivers/:id/ai-verify', async (req: AuthRequest, res: Response) =>
       const prompt =
         `Analyse cette photo censée être une CNI (carte nationale d'identité camerounaise). ` +
         `La personne déclarée est "${fullName}", numéro CNI "${profile.cniNumber}". ` +
-        `Réponds en JSON: {"isCni": bool, "readable": bool, "nameMatches": bool|null, "concerns": "texte court", "confidence": 0-100}`;
+        `Réponds en JSON: {"isCni": bool, "readable": bool, "nameMatches": bool|null, "numberMatches": bool|null, "hasIssues": bool, "concerns": "texte court", "confidence": 0-100}. ` +
+        AI_DOC_RULES;
       const raw = await aiVision({ system, prompt, imageUrl: signedDocUrl(profile.cniPhoto, profile.userId) || '' });
       const reply = readReply('CNI', raw);
       if (reply) analyses.cni = reply;
@@ -1054,14 +1080,18 @@ router.post('/drivers/:id/ai-verify', async (req: AuthRequest, res: Response) =>
     const lic = analyses.license as any;
     const cni = analyses.cni as any;
 
-    // Recommandation globale
+    // Recommandation globale : « conforme » SEULEMENT si aucun document n'a de problème signalé.
+    // (Avant, seule la lisibilité comptait : une CNI au numéro différent pouvait sortir « conforme ».)
     const avgConfidence = [lic?.confidence, cni?.confidence].filter((c) => typeof c === 'number');
     const meanConf = avgConfidence.length ? avgConfidence.reduce((a: number, b: number) => a + b, 0) / avgConfidence.length : 0;
-    const recommendation = meanConf >= 70 && lic?.readable !== false && cni?.readable !== false ? 'APPROVE' : 'REVIEW';
+    const reasons = [...docProblems('Permis', lic, 'isLicense'), ...docProblems('CNI', cni, 'isCni')];
+    if (meanConf < 70) reasons.push(`Confiance de l'IA trop faible (${Math.round(meanConf)} %)`);
+    const recommendation = reasons.length === 0 ? 'APPROVE' : 'REVIEW';
 
     // Enregistré en base : l'avis reste affiché après un rechargement de la page, avec sa date.
     // (Réservé à l'administration : cette donnée n'est jamais renvoyée au chauffeur.)
-    const verification = { analyses, recommendation, meanConfidence: Math.round(meanConf) };
+    // version 2 = règle ci-dessus ; les avis enregistrés sans version sont affichés « à refaire ».
+    const verification = { version: 2, analyses, recommendation, reasons, meanConfidence: Math.round(meanConf) };
     const analyzedAt = new Date();
     await prisma.driverProfile.update({
       where: { id: profile.id },
