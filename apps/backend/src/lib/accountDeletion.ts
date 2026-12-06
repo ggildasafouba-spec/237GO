@@ -18,6 +18,7 @@
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
+import { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
 import { PRIVATE_DIR } from './uploadPaths';
 
@@ -123,6 +124,7 @@ export async function anonymizeAccount(userId: string, forfeitedBalance: number)
         isOnline: false, currentLat: null, currentLng: null, verificationStatus: 'REJECTED',
         licenseNumber: ANON, cniNumber: ANON, vehiclePlate: ANON,
         licensePhoto: null, cniPhoto: null, vehiclePhoto: null, registrationPhoto: null, insurancePhoto: null, inspectionPhoto: null,
+        aiVerification: Prisma.DbNull, aiVerifiedAt: null, // l'avis de l'IA sur les documents est supprimé avec eux
       },
     });
 

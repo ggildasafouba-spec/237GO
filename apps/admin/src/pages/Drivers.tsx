@@ -22,7 +22,21 @@ interface DriverProfile {
   registrationPhoto?: string | null;
   insurancePhoto?: string | null;
   inspectionPhoto?: string | null;
+  /** Dernier avis de l'IA sur les documents, enregistré par le serveur (vide = jamais analysé). */
+  aiVerification?: AiVerification | null;
+  aiVerifiedAt?: string | null;
   user: { firstName: string; lastName: string; phone: string };
+}
+
+interface AiDocCheck {
+  readable?: boolean;
+  concerns?: string;
+}
+
+interface AiVerification {
+  recommendation: 'APPROVE' | 'REVIEW';
+  meanConfidence: number;
+  analyses?: { license?: AiDocCheck; cni?: AiDocCheck };
 }
 
 // Critères attendus par catégorie (miroir du backend) pour aider l'admin à valider
@@ -73,21 +87,31 @@ export default function Drivers() {
     }
   };
 
-  // Analyse IA des documents (permis / CNI)
-  const [aiResults, setAiResults] = useState<Record<string, any>>({});
+  // Analyse IA des documents (permis / CNI) : le serveur ENREGISTRE le résultat avec sa date.
+  // On met simplement la carte à jour : l'avis reste affiché après un rechargement de la page.
   const [aiLoadingId, setAiLoadingId] = useState<string | null>(null);
 
   const analyzeWithAI = async (id: string) => {
     setAiLoadingId(id);
     try {
       const res = await api.post(`/admin/drivers/${id}/ai-verify`, {}, { timeout: 90000 });
-      setAiResults((prev) => ({ ...prev, [id]: res.data.data }));
+      const { analyses, recommendation, meanConfidence, analyzedAt } = res.data.data;
+      setDrivers((prev) =>
+        prev.map((d) =>
+          d.id === id ? { ...d, aiVerification: { analyses, recommendation, meanConfidence }, aiVerifiedAt: analyzedAt } : d
+        )
+      );
     } catch (err: any) {
       alert(err.response?.data?.message || "L'analyse IA a échoué");
     } finally {
       setAiLoadingId(null);
     }
   };
+
+  const formatAiDate = (iso?: string | null) =>
+    iso
+      ? new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : '';
 
   const onlineCount = drivers.filter((d) => d.isOnline).length;
 
@@ -183,42 +207,49 @@ export default function Drivers() {
                       ))}
                   </div>
                 )}
-                {/* Analyse IA des documents */}
-                {(driver.licensePhoto || driver.cniPhoto) && (
-                  <div style={{ marginBottom: 12 }}>
-                    <button
-                      style={styles.aiBtn}
-                      onClick={() => analyzeWithAI(driver.id)}
-                      disabled={aiLoadingId === driver.id}
-                    >
-                      {aiLoadingId === driver.id ? '🤖 Analyse en cours…' : '🤖 Analyser les documents avec l\'IA'}
-                    </button>
-                    {aiResults[driver.id] && (
-                      <div style={styles.aiResult}>
-                        <div style={{ fontWeight: 700, marginBottom: 6 }}>
-                          Recommandation IA :{' '}
-                          <span style={{ color: aiResults[driver.id].recommendation === 'APPROVE' ? '#388E3C' : '#F57C00' }}>
-                            {aiResults[driver.id].recommendation === 'APPROVE' ? '✅ Approuver' : '🔍 À examiner'}
-                          </span>
-                          {' '}(confiance {aiResults[driver.id].meanConfidence}%)
+                {/* Analyse IA des documents : bouton tant que rien n'est analysé, puis résultat enregistré */}
+                {(driver.licensePhoto || driver.cniPhoto) && (() => {
+                  const ai = driver.aiVerification;
+                  const loading = aiLoadingId === driver.id;
+                  if (!ai || !driver.aiVerifiedAt) {
+                    return (
+                      <div style={{ marginBottom: 12 }}>
+                        <button style={styles.aiBtn} onClick={() => analyzeWithAI(driver.id)} disabled={loading}>
+                          {loading ? '🤖 Analyse en cours…' : '🤖 Analyser par l\'IA'}
+                        </button>
+                      </div>
+                    );
+                  }
+                  const ok = ai.recommendation === 'APPROVE';
+                  return (
+                    <div style={{ marginBottom: 12 }}>
+                      <div style={ok ? styles.aiDone : styles.aiReview}>
+                        <div style={{ fontWeight: 700, marginBottom: 6, color: ok ? '#2E7D32' : '#E65100' }}>
+                          {ok ? '✅ Analyse terminée : documents vérifiés par l\'IA' : '🔍 Analyse terminée : à examiner'}
                         </div>
-                        {aiResults[driver.id].analyses?.license && (
+                        <div style={styles.aiLine}>
+                          Confiance {ai.meanConfidence} % · analysé le {formatAiDate(driver.aiVerifiedAt)}
+                        </div>
+                        {ai.analyses?.license && (
                           <div style={styles.aiLine}>
-                            Permis : {aiResults[driver.id].analyses.license.readable === false ? 'illisible' : 'lisible'}
-                            {aiResults[driver.id].analyses.license.concerns ? ` — ${aiResults[driver.id].analyses.license.concerns}` : ''}
+                            Permis : {ai.analyses.license.readable === false ? 'illisible' : 'lisible'}
+                            {ai.analyses.license.concerns ? ` — ${ai.analyses.license.concerns}` : ''}
                           </div>
                         )}
-                        {aiResults[driver.id].analyses?.cni && (
+                        {ai.analyses?.cni && (
                           <div style={styles.aiLine}>
-                            CNI : {aiResults[driver.id].analyses.cni.readable === false ? 'illisible' : 'lisible'}
-                            {aiResults[driver.id].analyses.cni.concerns ? ` — ${aiResults[driver.id].analyses.cni.concerns}` : ''}
+                            CNI : {ai.analyses.cni.readable === false ? 'illisible' : 'lisible'}
+                            {ai.analyses.cni.concerns ? ` — ${ai.analyses.cni.concerns}` : ''}
                           </div>
                         )}
                         <div style={styles.aiNote}>Avis IA — la décision finale reste la vôtre.</div>
+                        <button style={styles.aiRedoBtn} onClick={() => analyzeWithAI(driver.id)} disabled={loading}>
+                          {loading ? '🤖 Analyse en cours…' : '🔄 Réanalyser'}
+                        </button>
                       </div>
-                    )}
-                  </div>
-                )}
+                    </div>
+                  );
+                })()}
 
                 <div style={styles.cardActions}>
                   {driver.verificationStatus === 'PENDING' ? (
@@ -263,7 +294,9 @@ const styles: Record<string, React.CSSProperties> = {
   docsRow: { display: 'flex', gap: 8, marginBottom: 12, overflowX: 'auto', paddingBottom: 4 },
   warnBox: { backgroundColor: '#FFF3E0', color: '#E65100', padding: 8, borderRadius: 6, fontSize: 12, marginBottom: 12 },
   aiBtn: { width: '100%', padding: 10, backgroundColor: '#EDE7F6', color: '#5E35B1', borderRadius: 6, fontWeight: 700, fontSize: 13, border: 'none', cursor: 'pointer' },
-  aiResult: { marginTop: 10, backgroundColor: '#F3E5F5', borderRadius: 8, padding: 12, fontSize: 13 },
+  aiDone: { backgroundColor: '#E8F5E9', border: '1px solid #A5D6A7', borderRadius: 8, padding: 12, fontSize: 13 },
+  aiReview: { backgroundColor: '#FFF3E0', border: '1px solid #FFCC80', borderRadius: 8, padding: 12, fontSize: 13 },
+  aiRedoBtn: { marginTop: 10, padding: '6px 10px', backgroundColor: 'transparent', color: '#5E35B1', border: '1px solid #B39DDB', borderRadius: 6, fontWeight: 600, fontSize: 12, cursor: 'pointer' },
   aiLine: { color: '#424242', marginTop: 2 },
   aiNote: { fontSize: 11, color: '#9E9E9E', marginTop: 6, fontStyle: 'italic' },
   docThumb: { display: 'flex', flexDirection: 'column', alignItems: 'center', textDecoration: 'none', color: '#757575' },

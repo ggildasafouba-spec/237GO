@@ -619,12 +619,18 @@ router.get('/me', authenticate, async (req: AuthRequest, res: Response) => {
       ? `Attention : vous avez ${cancelCount} annulation(s) tardive(s). Votre compte pourrait être suspendu.`
       : null;
 
+    // L'avis de l'IA sur les documents est réservé à l'administration : jamais renvoyé au chauffeur
+    // (il révélerait ce que le contrôle anti-fraude repère).
+    const ownDriverProfile = user.driverProfile
+      ? (({ aiVerification: _ai, aiVerifiedAt: _aiAt, ...rest }) => rest)(user.driverProfile)
+      : null;
+
     // Documents d'identité : liens temporaires (jamais l'adresse permanente du fichier)
     res.json({
       success: true,
       data: {
         ...user,
-        driverProfile: withSignedDocs(user.driverProfile, user.id, DRIVER_DOC_FIELDS),
+        driverProfile: withSignedDocs(ownDriverProfile, user.id, DRIVER_DOC_FIELDS),
         merchantProfile: withSignedDocs(user.merchantProfile, user.id, MERCHANT_DOC_FIELDS),
         cancelCount,
         cancelWarning,

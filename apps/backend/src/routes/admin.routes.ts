@@ -1027,20 +1027,35 @@ router.post('/drivers/:id/ai-verify', async (req: AuthRequest, res: Response) =>
       analyses.cni = parseAiJson(raw) || { raw };
     }
 
-    // Recommandation globale
+    // Une réponse de l'IA sans note de confiance est inexploitable (texte libre, JSON cassé) :
+    // on ne l'enregistre PAS, sinon le chauffeur apparaîtrait « analysé » avec un avis vide.
     const lic = analyses.license as any;
     const cni = analyses.cni as any;
+    const analysed = [lic, cni].filter((a) => a !== undefined);
+    if (analysed.some((a) => typeof a?.confidence !== 'number')) {
+      return res.status(502).json({ success: false, message: 'L\'IA n\'a pas donné de réponse exploitable. Réessayez dans un instant.' });
+    }
+
+    // Recommandation globale
     const avgConfidence = [lic?.confidence, cni?.confidence].filter((c) => typeof c === 'number');
     const meanConf = avgConfidence.length ? avgConfidence.reduce((a: number, b: number) => a + b, 0) / avgConfidence.length : 0;
     const recommendation = meanConf >= 70 && lic?.readable !== false && cni?.readable !== false ? 'APPROVE' : 'REVIEW';
+
+    // Enregistré en base : l'avis reste affiché après un rechargement de la page, avec sa date.
+    // (Réservé à l'administration : cette donnée n'est jamais renvoyée au chauffeur.)
+    const verification = { analyses, recommendation, meanConfidence: Math.round(meanConf) };
+    const analyzedAt = new Date();
+    await prisma.driverProfile.update({
+      where: { id: profile.id },
+      data: { aiVerification: verification as any, aiVerifiedAt: analyzedAt },
+    });
 
     res.json({
       success: true,
       data: {
         driver: fullName,
-        analyses,
-        recommendation,
-        meanConfidence: Math.round(meanConf),
+        ...verification,
+        analyzedAt,
         note: 'Recommandation IA — la décision finale reste à l\'administrateur.',
       },
     });

@@ -107,6 +107,8 @@ model DriverProfile {
   inspectionPhoto    String?            // URL visite technique
   inspectionExpiry   DateTime?          // date d'expiration visite technique
   verificationStatus VerificationStatus @default(PENDING)
+  aiVerification     Json?              // dernier avis de l'IA sur les documents (recommandation, confiance, détails). ADMIN UNIQUEMENT : jamais renvoyé au chauffeur
+  aiVerifiedAt       DateTime?          // date de cette analyse (vide = jamais analysé)
   isOnline           Boolean            @default(false)
   currentLat         Float?
   currentLng         Float?
