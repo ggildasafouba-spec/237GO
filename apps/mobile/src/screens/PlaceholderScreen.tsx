@@ -24,7 +24,7 @@ export default function PlaceholderScreen({ navigation, route }: { navigation: a
     Rental: {
       icon: '🔑',
       title: 'GO Rent',
-      desc: 'Location de véhicules avec ou sans chauffeur.',
+      desc: 'Location de voitures avec chauffeur.',
     },
     Business: {
       icon: '💼',

@@ -37,7 +37,7 @@ const KNOWLEDGE = `
 - GO Deliver : livraison de colis, documents, repas.
 - GO Market : commande chez les marchands locaux, livrée à domicile.
 - GO Share : covoiturage entre villes (Douala, Yaoundé, Bafoussam...).
-- GO Rent : location de véhicules avec ou sans chauffeur.
+- GO Rent : location de voitures avec chauffeur uniquement (le chauffeur est toujours inclus).
 - GO Business : comptes entreprise.
 
 Paiements : Orange Money, MTN MoMo, Express Union, espèces, portefeuille 237GO.
