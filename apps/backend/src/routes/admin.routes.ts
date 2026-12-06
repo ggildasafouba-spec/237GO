@@ -351,9 +351,69 @@ router.get('/drivers', async (req: AuthRequest, res: Response) => {
 // Approuver/Rejeter un chauffeur
 router.patch('/drivers/:id/verify', async (req: AuthRequest, res: Response) => {
   try {
-    const { status } = req.body; // 'VERIFIED' ou 'REJECTED'
-    if (!['VERIFIED', 'REJECTED'].includes(status)) {
+    const { status } = req.body; // 'VERIFIED', 'REJECTED', ou 'PENDING' (retirer la validation)
+    if (!['VERIFIED', 'REJECTED', 'PENDING'].includes(status)) {
       return res.status(400).json({ success: false, message: 'Statut invalide' });
+    }
+
+    const io = req.app.get('io');
+
+    // RETIRER LA VALIDATION : un chauffeur validé repasse « en attente » (documents à revérifier).
+    // Il n'est plus en ligne, ne reçoit plus de courses ni de livraisons, et redevient passager
+    // jusqu'à une nouvelle décision (Approuver ou Rejeter).
+    if (status === 'PENDING') {
+      const current = await prisma.driverProfile.findUnique({
+        where: { id: req.params.id },
+        select: { userId: true, verificationStatus: true },
+      });
+      if (!current) {
+        return res.status(404).json({ success: false, message: 'Chauffeur non trouvé' });
+      }
+      if (current.verificationStatus !== 'VERIFIED') {
+        return res.status(409).json({ success: false, message: 'Seul un chauffeur validé peut repasser en attente' });
+      }
+
+      // Pas pendant une course ou une livraison : le chauffeur ne pourrait plus la terminer,
+      // et le client resterait bloqué.
+      const activeJobs = () => Promise.all([
+        prisma.ride.count({ where: { driverId: current.userId, status: { in: ['ACCEPTED', 'DRIVER_ARRIVING', 'IN_PROGRESS'] } } }),
+        prisma.delivery.count({ where: { driverId: current.userId, status: { in: ['ACCEPTED', 'PICKING_UP', 'IN_TRANSIT'] } } }),
+      ]).then(([rides, deliveries]) => rides + deliveries);
+      const busyMessage = 'Ce chauffeur a une course ou une livraison en cours. Attendez qu\'elle se termine (ou annulez-la) avant de retirer sa validation.';
+      if ((await activeJobs()) > 0) {
+        return res.status(409).json({ success: false, message: busyMessage });
+      }
+
+      await prisma.driverProfile.update({
+        where: { id: req.params.id },
+        data: { verificationStatus: 'PENDING', isOnline: false },
+      });
+      await prisma.user.update({ where: { id: current.userId }, data: { role: 'PASSENGER' } }).catch(() => {});
+      invalidateUserCache(current.userId);
+
+      // Une demande acceptée à la même seconde : on annule le retrait plutôt que de bloquer le client
+      if ((await activeJobs()) > 0) {
+        await prisma.driverProfile.update({ where: { id: req.params.id }, data: { verificationStatus: 'VERIFIED' } });
+        await prisma.user.update({ where: { id: current.userId }, data: { role: 'DRIVER' } }).catch(() => {});
+        invalidateUserCache(current.userId);
+        return res.status(409).json({ success: false, message: busyMessage });
+      }
+
+      // Ses offres de prix en attente ne doivent plus pouvoir être choisies par un passager
+      await prisma.rideOffer.updateMany({ where: { driverId: current.userId, status: 'PENDING' }, data: { status: 'EXPIRED' } });
+
+      io.to(`user:${current.userId}`).emit('driver_verified', { status: 'PENDING' });
+      await sendPushNotification({
+        userId: current.userId,
+        title: 'Votre compte chauffeur est en cours de revérification',
+        body: 'L\'équipe 237GO revérifie vos documents. Vous ne recevez plus de courses en attendant. Nous reviendrons vers vous.',
+        type: 'driver',
+      }).catch(() => {});
+      // Coupe sa connexion temps réel : il se reconnecte avec son nouveau rôle, et ses positions
+      // ne le remettent plus « en ligne » (le serveur renvoie sinon sa position à toute nouvelle course).
+      io.in(`user:${current.userId}`).disconnectSockets(true);
+
+      return res.json({ success: true, message: 'Validation retirée : le chauffeur est repassé en attente' });
     }
 
     const profile = await prisma.driverProfile.update({
@@ -361,7 +421,6 @@ router.patch('/drivers/:id/verify', async (req: AuthRequest, res: Response) => {
       data: { verificationStatus: status },
     });
 
-    const io = req.app.get('io');
     // À l'approbation : attribuer le rôle DRIVER à l'utilisateur
     if (status === 'VERIFIED') {
       await prisma.user.update({

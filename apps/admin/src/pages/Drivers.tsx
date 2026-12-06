@@ -91,6 +91,25 @@ export default function Drivers() {
     }
   };
 
+  // Retirer la validation d'un chauffeur déjà vérifié : il repasse « en attente » (hors ligne, plus de courses)
+  const unverifyDriver = async (id: string, name: string) => {
+    if (
+      !window.confirm(
+        `Retirer la validation de ${name} ?\n\n` +
+        `• il passera hors ligne et ne recevra plus de courses ni de livraisons ;\n` +
+        `• il repassera « en attente » : vous pourrez ensuite l'approuver ou le rejeter ;\n` +
+        `• il sera prévenu par une notification.`
+      )
+    ) return;
+    try {
+      await api.patch(`/admin/drivers/${id}/verify`, { status: 'PENDING' });
+      await loadDrivers();
+    } catch (err: any) {
+      // Ex. : « Ce chauffeur a une course ou une livraison en cours… »
+      alert(err.response?.data?.message || 'Erreur');
+    }
+  };
+
   // Analyse IA des documents (permis / CNI) : le serveur ENREGISTRE le résultat avec sa date.
   // On met simplement la carte à jour : l'avis reste affiché après un rechargement de la page.
   const [aiLoadingId, setAiLoadingId] = useState<string | null>(null);
@@ -276,9 +295,20 @@ export default function Drivers() {
                       <button style={styles.rejectBtn} onClick={() => verifyDriver(driver.id, 'REJECTED')}>❌ Rejeter</button>
                     </>
                   ) : (
-                    <span style={styles.statusTag}>
-                      {driver.verificationStatus === 'VERIFIED' ? '✅ Vérifié' : '❌ Rejeté'}
-                    </span>
+                    <>
+                      <span style={styles.statusTag}>
+                        {driver.verificationStatus === 'VERIFIED' ? '✅ Vérifié' : '❌ Rejeté'}
+                      </span>
+                      {driver.verificationStatus === 'VERIFIED' && (
+                        <button
+                          style={styles.unverifyBtn}
+                          onClick={() => unverifyDriver(driver.id, name)}
+                          title="Remet ce chauffeur en attente : il ne reçoit plus de courses"
+                        >
+                          ↩️ Retirer la validation
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -325,4 +355,5 @@ const styles: Record<string, React.CSSProperties> = {
   approveBtn: { flex: 1, padding: 10, backgroundColor: '#E8F5E9', color: '#388E3C', borderRadius: 6, fontWeight: 700, fontSize: 13, border: 'none', cursor: 'pointer' },
   rejectBtn: { flex: 1, padding: 10, backgroundColor: '#FFEBEE', color: '#D32F2F', borderRadius: 6, fontWeight: 700, fontSize: 13, border: 'none', cursor: 'pointer' },
   statusTag: { flex: 1, padding: 10, backgroundColor: '#f5f5f5', color: '#212121', borderRadius: 6, fontWeight: 600, fontSize: 13, textAlign: 'center' },
+  unverifyBtn: { padding: '10px 12px', backgroundColor: '#FFF3E0', color: '#E65100', borderRadius: 6, fontWeight: 700, fontSize: 12, border: 'none', cursor: 'pointer', whiteSpace: 'nowrap' },
 };
