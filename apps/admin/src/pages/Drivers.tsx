@@ -47,9 +47,9 @@ interface AiVerification {
 // Critères attendus par catégorie (miroir du backend) pour aider l'admin à valider
 const CATEGORY_RULES: Record<string, { label: string; minYear: number | null; ac: boolean }> = {
   MOTO: { label: 'Moto', minYear: null, ac: false },
-  CAR_ECONOMY: { label: 'Éco', minYear: 2008, ac: false },
-  CAR_COMFORT: { label: 'Confort', minYear: 2014, ac: true },
-  CAR_VIP: { label: 'VIP', minYear: 2018, ac: true },
+  CAR_ECONOMY: { label: 'Éco', minYear: null, ac: false },
+  CAR_COMFORT: { label: 'Confort', minYear: 2008, ac: true },
+  CAR_VIP: { label: 'VIP', minYear: 2010, ac: true },
   TRUCK: { label: 'Camion', minYear: 2005, ac: false },
 };
 

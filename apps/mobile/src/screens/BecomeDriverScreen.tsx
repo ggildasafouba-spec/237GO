@@ -32,9 +32,9 @@ interface CategoryCriteria {
 // Repli si l'API n'est pas joignable (mêmes libellés que le backend)
 const FALLBACK_CRITERIA: CategoryCriteria[] = [
   { type: 'MOTO', label: 'Moto', icon: '🏍️', minYear: null, airConditioning: false, examples: 'Honda, Yamaha…', requirements: ['Moto en bon état', 'Casque passager obligatoire', 'Permis + CNI valides'] },
-  { type: 'CAR_ECONOMY', label: 'Éco', icon: '🚗', minYear: 2008, airConditioning: false, examples: 'Toyota Corolla, Hyundai Accent…', requirements: ['Berline 4 portes', 'Année ≥ 2008', 'Permis, CNI, carte grise, assurance, visite technique'] },
-  { type: 'CAR_COMFORT', label: 'Confort', icon: '🚙', minYear: 2014, airConditioning: true, examples: 'Toyota Camry, Hyundai Elantra…', requirements: ['Berline récente', 'Année ≥ 2014', 'Climatisation obligatoire', 'Documents complets'] },
-  { type: 'CAR_VIP', label: 'VIP', icon: '✨', minYear: 2018, airConditioning: true, examples: 'Mercedes, Prado, Lexus…', requirements: ['Véhicule haut de gamme', 'Année ≥ 2018', 'Clim + intérieur premium', 'Chauffeur en tenue', 'Documents complets'] },
+  { type: 'CAR_ECONOMY', label: 'Éco', icon: '🚗', minYear: null, airConditioning: false, examples: 'Toyota Corolla, Hyundai Accent…', requirements: ['Berline 4 portes', 'Permis, CNI, carte grise, assurance, visite technique'] },
+  { type: 'CAR_COMFORT', label: 'Confort', icon: '🚙', minYear: 2008, airConditioning: true, examples: 'Toyota Camry, Hyundai Elantra…', requirements: ['Berline récente', 'Année ≥ 2008', 'Climatisation obligatoire', 'Documents complets'] },
+  { type: 'CAR_VIP', label: 'VIP', icon: '✨', minYear: 2010, airConditioning: true, examples: 'Mercedes, Prado, Lexus…', requirements: ['Véhicule haut de gamme', 'Année ≥ 2010', 'Clim + intérieur premium', 'Chauffeur en tenue', 'Documents complets'] },
   { type: 'TRUCK', label: 'Camion', icon: '🚚', minYear: 2005, airConditioning: false, examples: 'Camionnettes, fourgons…', requirements: ['Utilitaire en bon état', 'Documents complets'] },
 ];
 
