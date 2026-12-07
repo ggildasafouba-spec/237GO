@@ -321,6 +321,18 @@ export default function WalletScreen() {
             </View>
           )}
 
+          {/* Diaspora : la carte n'est pas garantie, on explique la solution par un proche au Cameroun */}
+          {isInternational && activeTab === 'deposit' && (
+            <View style={styles.diasporaBox}>
+              <Text style={styles.diasporaTitle}>🌍 Vous êtes à l'étranger ?</Text>
+              <Text style={styles.diasporaText}>
+                Si le paiement par carte ne fonctionne pas, passez par un proche au Cameroun :{'\n'}
+                • Choisissez Orange Money ou MTN, puis saisissez le numéro Mobile Money de votre proche. Il confirme le paiement sur son téléphone et votre portefeuille est crédité.{'\n'}
+                • Ou envoyez-lui de l'argent (Western Union, Wave, Orange Money…) : il peut alors commander la course lui-même, ou recharger son propre portefeuille.
+              </Text>
+            </View>
+          )}
+
           {/* Provider selection */}
           <Text style={styles.label}>Via</Text>
           {(activeTab === 'deposit' && isInternational ? [cardProvider, ...providers] : providers).map((provider) => (
@@ -600,6 +612,16 @@ const styles = StyleSheet.create({
     color: colors.primary,
     fontWeight: '700',
   },
+  diasporaBox: {
+    backgroundColor: '#E3F2FD',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#90CAF9',
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  diasporaTitle: { fontSize: typography.sm, fontWeight: '800', color: colors.text, marginBottom: 4 },
+  diasporaText: { fontSize: typography.xs, color: colors.textSecondary, lineHeight: 18 },
   cardHint: {
     fontSize: typography.sm,
     color: colors.textSecondary,
