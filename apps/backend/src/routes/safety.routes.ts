@@ -120,10 +120,13 @@ a.btn{display:block;text-align:center;background:#0B6E4F;color:#fff;text-decorat
 
   const body = `
     <div class="card"><div class="status">${escapeHtml(STATUS_LABELS[trip.status] || trip.status)}</div>
-      <p class="muted">${escapeHtml(trip.passengerFirstName)} partage son trajet avec vous.${trip.active ? ' Cette page se met à jour toute seule.' : ''}</p></div>
+      <p class="muted">${trip.riderName
+        ? `${escapeHtml(trip.passengerFirstName)} a commandé cette course pour ${escapeHtml(trip.riderName)}.`
+        : `${escapeHtml(trip.passengerFirstName)} partage son trajet avec vous.`}${trip.active ? ' Cette page se met à jour toute seule.' : ''}</p></div>
     ${map}
     ${driver}
     <div class="card"><div class="row"><b>Départ :</b> ${escapeHtml(trip.pickup.address)}</div>
+      ${trip.stops.map((s, i) => `<div class="row"><b>Arrêt ${i + 1} :</b> ${escapeHtml(s.address)}</div>`).join('')}
       <div class="row"><b>Arrivée :</b> ${escapeHtml(trip.dropoff.address)}</div></div>
     <p class="muted">En cas de danger, appelez la police : <a href="tel:117">117</a>.</p>`;
 

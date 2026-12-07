@@ -29,6 +29,8 @@ interface RideRequest {
   dropoff: { lat: number; lng: number; address: string };
   /** Arrêts en chemin demandés par le passager (dans l'ordre du trajet). */
   stops?: { lat: number; lng: number; address: string }[];
+  /** Course commandée pour un proche (le numéro n'est donné qu'après avoir accepté). */
+  riderName?: string | null;
   estimatedPrice: number;
   proposedPrice?: number;
   vehicleType: string;
@@ -99,6 +101,8 @@ interface ActiveJob {
   dropoffCoords?: { lat: number; lng: number };
   /** Arrêts en chemin (course avec détour) : le chauffeur s'arrête à chacun, dans l'ordre. */
   stops?: { lat: number; lng: number; address: string }[];
+  /** Course pour un proche : nom de la personne à prendre (le chauffeur l'appelle) ; un code de départ est exigé. */
+  riderName?: string;
 }
 
 export default function DriverScreen({ navigation }: { navigation: any }) {
@@ -107,6 +111,7 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
   const [rideRequests, setRideRequests] = useState<RideRequest[]>([]);
   const [deliveryRequests, setDeliveryRequests] = useState<DeliveryRequest[]>([]);
   const [activeJob, setActiveJob] = useState<ActiveJob | null>(null);
+  const [startCodeInput, setStartCodeInput] = useState(''); // code à 4 chiffres d'une course pour un proche
   const [earnings, setEarnings] = useState({ today: 0, trips: 0 });
 
   // Négociation : le chauffeur peut proposer un AUTRE prix au lieu d'accepter celui demandé
@@ -221,6 +226,7 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
         pickupCoords: d.pickup ? { lat: d.pickup.lat, lng: d.pickup.lng } : undefined,
         dropoffCoords: d.dropoff ? { lat: d.dropoff.lat, lng: d.dropoff.lng } : undefined,
         stops: Array.isArray(d.stops) ? d.stops : undefined,
+        riderName: d.riderName || undefined,
       });
       setRideRequests([]);
       setSentOffers({});
@@ -349,7 +355,8 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
     try {
       const response = await api.patch(`/rides/${request.rideId}/accept`);
       const ride = response.data?.data;
-      const passengerPhone = ride?.passenger?.phone;
+      // Course pour un proche : on appelle le proche, pas celui qui a commandé
+      const passengerPhone = ride?.riderPhone || ride?.passenger?.phone;
       setActiveJob({
         type: 'ride',
         id: request.rideId,
@@ -361,6 +368,7 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
         pickupCoords: { lat: request.pickup.lat, lng: request.pickup.lng },
         dropoffCoords: { lat: request.dropoff.lat, lng: request.dropoff.lng },
         stops: Array.isArray(ride?.stops) ? ride.stops : request.stops,
+        riderName: ride?.riderName || request.riderName || undefined,
       });
       setRideRequests([]);
       setSentOffers({});
@@ -466,12 +474,20 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
   const updateJobStatus = async (newStatus: string) => {
     if (!activeJob) return;
 
+    // Course pour un proche : le code à 4 chiffres donné par le proche est exigé au départ
+    const needsCode = activeJob.type === 'ride' && !!activeJob.riderName && newStatus === 'IN_PROGRESS';
+    if (needsCode && !/^\d{4}$/.test(startCodeInput.trim())) {
+      Alert.alert('Code du passager', `Demandez à ${activeJob.riderName} le code à 4 chiffres reçu par message, puis saisissez-le.`);
+      return;
+    }
+
     try {
       const endpoint = activeJob.type === 'ride'
         ? `/rides/${activeJob.id}/status`
         : `/deliveries/${activeJob.id}/status`;
 
-      await api.patch(endpoint, { status: newStatus });
+      await api.patch(endpoint, needsCode ? { status: newStatus, startCode: startCodeInput.trim() } : { status: newStatus });
+      if (needsCode) setStartCodeInput('');
 
       if (newStatus === 'COMPLETED' || newStatus === 'DELIVERED') {
         setEarnings((prev) => ({ today: prev.today + activeJob.price, trips: prev.trips + 1 }));
@@ -496,8 +512,9 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
       } else {
         setActiveJob({ ...activeJob, status: newStatus });
       }
-    } catch {
-      Alert.alert('Erreur', 'Impossible de mettre à jour le statut');
+    } catch (error: any) {
+      // Ex. « Code incorrect », « Trop d'essais » : le message du serveur est explicite
+      Alert.alert('Erreur', error?.response?.data?.message || 'Impossible de mettre à jour le statut');
     }
   };
 
@@ -609,8 +626,28 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
               accessibilityRole="button"
               accessibilityLabel="Appeler le passager"
             >
-              <Text style={styles.callPassengerText}>📞 Appeler le passager ({formatPhone(activeJob.passengerPhone)})</Text>
+              <Text style={styles.callPassengerText}>
+                📞 Appeler {activeJob.riderName || 'le passager'} ({formatPhone(activeJob.passengerPhone)})
+              </Text>
             </TouchableOpacity>
+          )}
+
+          {/* Course pour un proche : le code reçu par le proche confirme que c'est la bonne personne */}
+          {activeJob.type === 'ride' && !!activeJob.riderName && nextAction?.status === 'IN_PROGRESS' && (
+            <View style={styles.startCodeBox}>
+              <Text style={styles.startCodeLabel}>🔐 Code de {activeJob.riderName} (4 chiffres)</Text>
+              <TextInput
+                style={styles.startCodeInput}
+                value={startCodeInput}
+                onChangeText={(t) => setStartCodeInput(t.replace(/\D/g, '').slice(0, 4))}
+                keyboardType="number-pad"
+                maxLength={4}
+                placeholder="• • • •"
+                placeholderTextColor={colors.textLight}
+                accessibilityLabel="Code de départ du passager"
+              />
+              <Text style={styles.startCodeHint}>Demandez-lui le code avant de démarrer la course.</Text>
+            </View>
           )}
 
           <View style={styles.statusInfo}>
@@ -745,6 +782,9 @@ export default function DriverScreen({ navigation }: { navigation: any }) {
                       <Text style={styles.requestRoute}>
                         {item.pickup.address} → {item.dropoff.address}
                       </Text>
+                      {!!item.riderName && (
+                        <Text style={styles.requestDetails}>👥 Course pour {item.riderName} : vous l'appellerez après avoir accepté</Text>
+                      )}
                       {!!item.stops?.length && (
                         <Text style={styles.requestDetails}>
                           🛑 {item.stops.length} arrêt{item.stops.length > 1 ? 's' : ''} en chemin : {item.stops.map((s) => s.address).join(' → ')}
@@ -1025,6 +1065,32 @@ const styles = StyleSheet.create({
   jobRoute: { marginBottom: spacing.lg },
   routePoint: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.xs },
   dot: { width: 12, height: 12, borderRadius: 6, marginRight: spacing.sm },
+  startCodeBox: {
+    backgroundColor: '#FFF8E1',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#FFE082',
+    padding: spacing.md,
+    marginBottom: spacing.md,
+    alignItems: 'center',
+  },
+  startCodeLabel: { fontSize: typography.sm, fontWeight: '800', color: colors.text },
+  startCodeInput: {
+    fontSize: 30,
+    fontWeight: '900',
+    letterSpacing: 10,
+    textAlign: 'center',
+    backgroundColor: '#fff',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    marginTop: spacing.sm,
+    minWidth: 160,
+    color: colors.text,
+  },
+  startCodeHint: { fontSize: typography.xs, color: colors.textSecondary, marginTop: spacing.xs },
   routeLine: { width: 2, height: 20, backgroundColor: colors.border, marginLeft: 5, marginVertical: 2 },
   routeText: { fontSize: typography.sm, color: colors.text, flex: 1 },
   statusInfo: { backgroundColor: colors.background, padding: spacing.md, borderRadius: 10, marginBottom: spacing.md },

@@ -15,6 +15,16 @@ import {
 } from '../lib/pricingSettings';
 import { computeHotZones } from '../lib/hotZones';
 import { parseStops, storedStops, routeDistanceKm, MAX_STOPS, STOP_WAIT_MIN } from '../lib/rideStops';
+import {
+  parseRider, rideStartCode, isValidStartCode, startCodeLockRemainingMs, recordStartCodeFailure, clearStartCodeFailures,
+} from '../lib/riderTrip';
+import { createShareToken, trackUrl } from '../lib/safety';
+
+/** Infos réservées au payeur d'une course pour un proche : code de départ + lien de suivi à lui envoyer. */
+function riderExtras(ride: { id: string; riderPhone: string | null }) {
+  if (!ride.riderPhone) return {};
+  return { startCode: rideStartCode(ride.id), trackUrl: trackUrl(createShareToken(ride.id)) };
+}
 
 const router = Router();
 
@@ -103,6 +113,12 @@ router.post(
       if (!stops) {
         return res.status(400).json({ success: false, message: `Arrêts invalides (${MAX_STOPS} au plus, avec position et adresse)` });
       }
+      // Course pour un proche : nom + numéro camerounais (le chauffeur appelle le proche)
+      const riderInput = parseRider(req.body);
+      if ('error' in riderInput) {
+        return res.status(400).json({ success: false, message: riderInput.error });
+      }
+      const rider = riderInput.rider;
 
       const {
         pickupLat, pickupLng, pickupAddress,
@@ -136,6 +152,8 @@ router.post(
           passengerCount: passengerCount || 1,
           luggageSize: luggageSize || 'NONE',
           stops: stops.length > 0 ? stops : undefined,
+          riderName: rider?.name ?? null,
+          riderPhone: rider?.phone ?? null,
         },
       });
 
@@ -173,7 +191,7 @@ router.post(
       res.status(201).json({
         success: true,
         message: 'Course créée ! Recherche d\'un chauffeur...',
-        data: ride,
+        data: { ...ride, ...riderExtras(ride) },
       });
     } catch {
       res.status(500).json({ success: false, message: 'Erreur lors de la création de la course' });
@@ -649,7 +667,9 @@ router.post(
         pickup: { lat: ride.pickupLat, lng: ride.pickupLng, address: ride.pickupAddress },
         dropoff: { lat: ride.dropoffLat, lng: ride.dropoffLng, address: ride.dropoffAddress },
         stops: storedStops(ride.stops),
-        passengerPhone: assigned.ride.passenger?.phone ?? null,
+        // Course pour un proche : le chauffeur appelle le proche, pas le payeur
+        riderName: assigned.ride.riderName ?? null,
+        passengerPhone: assigned.ride.riderPhone ?? assigned.ride.passenger?.phone ?? null,
       });
       await sendPushNotification({
         userId: offer.driverId,
@@ -731,8 +751,28 @@ router.patch(
       const updateData: Record<string, unknown> = { status };
 
       if (status === 'IN_PROGRESS') {
+        // Course pour un proche : le chauffeur ne démarre qu'avec le code donné par le proche
+        if (existingRide.riderPhone && existingRide.status !== 'IN_PROGRESS') {
+          const lockedMs = startCodeLockRemainingMs(id);
+          if (lockedMs > 0) {
+            throw new AppError(`Trop d'essais. Réessayez dans ${Math.ceil(lockedMs / 60000)} min ou contactez le support.`, 429);
+          }
+          if (typeof req.body.startCode !== 'string' || !/^\d{4}$/.test(req.body.startCode.trim())) {
+            throw new AppError('Demandez à votre passager le code à 4 chiffres reçu par message, puis saisissez-le.', 400);
+          }
+          if (!isValidStartCode(id, req.body.startCode)) {
+            recordStartCodeFailure(id);
+            throw new AppError('Code incorrect. Vérifiez avec votre passager.', 403);
+          }
+          clearStartCodeFailures(id);
+        }
         updateData.startedAt = new Date();
       } else if (status === 'COMPLETED') {
+        // Course pour un proche : on ne peut pas la terminer sans l'avoir démarrée avec le code
+        // (sinon le chauffeur serait payé sans avoir jamais pris le proche).
+        if (existingRide.riderPhone && existingRide.status !== 'IN_PROGRESS') {
+          throw new AppError('Démarrez d\'abord la course avec le code de votre passager.', 409);
+        }
         updateData.completedAt = new Date();
         // Le prix final = prix négocié s'il existe, sinon prix estimé
         updateData.finalPrice = existingRide.proposedPrice || existingRide.estimatedPrice;
@@ -794,6 +834,18 @@ router.patch(
           finalPrice,
           action: 'confirm_arrival', // le passager doit confirmer pour libérer le paiement
         });
+
+        // Course pour un proche : le payeur est peut-être loin, il est prévenu et le paiement
+        // est libéré automatiquement dans 30 min (rideAutoRelease.service) sauf litige.
+        if (ride.riderPhone) {
+          await sendPushNotification({
+            userId: ride.passengerId,
+            title: '🏁 La course de votre proche est terminée',
+            body: `La course de ${ride.riderName || 'votre proche'} est terminée. Le chauffeur sera payé dans 30 minutes, sauf si vous signalez un problème.`,
+            type: 'ride',
+            data: { rideId: id },
+          }).catch(() => {});
+        }
       }
 
       res.json({ success: true, data: ride });
@@ -983,7 +1035,9 @@ router.get('/:id', authenticate, async (req: AuthRequest, res: Response) => {
     const offers = ride.passengerId === req.user!.id && ride.status === 'PENDING'
       ? await listPendingOffers(ride)
       : undefined;
-    res.json({ success: true, data: offers ? { ...ride, offers } : ride });
+    // Le code de départ et le lien de suivi ne sont donnés qu'au PAYEUR (jamais au chauffeur)
+    const extras = ride.passengerId === req.user!.id ? riderExtras(ride) : {};
+    res.json({ success: true, data: { ...ride, ...(offers ? { offers } : {}), ...extras } });
   } catch {
     res.status(500).json({ success: false, message: 'Erreur' });
   }

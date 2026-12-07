@@ -233,6 +233,8 @@ export function rideRequestPayload(ride: RideRow) {
     passengerCount: ride.passengerCount,
     luggageSize: ride.luggageSize,
     stops: storedStops(ride.stops),
+    // Course pour un proche : seul le prénom est visible avant d'accepter (le numéro vient après)
+    riderName: ride.riderName ?? null,
   };
 }
 

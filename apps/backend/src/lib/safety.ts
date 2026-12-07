@@ -13,6 +13,7 @@ import { JWT_SECRET } from './jwtSecret';
 import { isSmsConfigured, sendSOSAlert } from '../services/sms.service';
 import { sendMail } from '../services/mail.service';
 import { sendPushNotification } from '../services/notification.service';
+import { storedStops } from './rideStops';
 
 // ========== LIEN DE SUIVI (jeton signé, sans base de données) ==========
 
@@ -75,6 +76,7 @@ export async function publicTrip(token: string) {
       status: true, vehicleType: true, pickupAddress: true, dropoffAddress: true,
       pickupLat: true, pickupLng: true, dropoffLat: true, dropoffLng: true,
       startedAt: true, completedAt: true, cancelledAt: true, updatedAt: true,
+      stops: true, riderName: true,
       passenger: { select: { firstName: true } },
       driver: {
         select: {
@@ -96,6 +98,9 @@ export async function publicTrip(token: string) {
     passengerFirstName: ride.passenger.firstName,
     pickup: { address: ride.pickupAddress, lat: ride.pickupLat, lng: ride.pickupLng },
     dropoff: { address: ride.dropoffAddress, lat: ride.dropoffLat, lng: ride.dropoffLng },
+    // Arrêts en chemin et nom du proche pour qui la course a été commandée (jamais de numéro)
+    stops: storedStops(ride.stops).map((s) => ({ address: s.address })),
+    riderName: ride.riderName,
     startedAt: ride.startedAt,
     completedAt: ride.completedAt,
     cancelledAt: ride.cancelledAt,

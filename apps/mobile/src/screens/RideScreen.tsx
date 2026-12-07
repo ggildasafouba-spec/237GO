@@ -16,6 +16,7 @@ import * as Location from 'expo-location';
 import { sendSos, getTripShare, shareText } from '../config/safety';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRideStore, RideOffer } from '../store/rideStore';
+import { useAuthStore } from '../store/authStore';
 import { useLocation } from '../hooks/useLocation';
 import RideMap from '../components/RideMap';
 import DestinationPicker, { PickedPlace } from '../components/DestinationPicker';
@@ -60,6 +61,11 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
   const [stops, setStops] = useState<{ lat: number; lng: number; address: string }[]>([]);
   // Arrêt en cours de choix : son index (= stops.length pour un nouvel arrêt), null = fermé
   const [stopEditIndex, setStopEditIndex] = useState<number | null>(null);
+  // Course pour un proche (ex. depuis l'étranger) : le chauffeur appelle le proche, qui reçoit un code
+  const [forSomeone, setForSomeone] = useState(false);
+  const [riderName, setRiderName] = useState('');
+  const [riderPhone, setRiderPhone] = useState('');
+  const authUser = useAuthStore((s) => s.user);
   const [selectedVehicle, setSelectedVehicle] = useState<VehicleType>(route?.params?.vehicleType || 'MOTO');
   const [selectedPayment, setSelectedPayment] = useState<PaymentMethod>('WALLET');
   const [proposedPrice, setProposedPrice] = useState('');
@@ -355,6 +361,44 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
     setShowDestPicker(false);
   };
 
+  // Numéro camerounais saisi librement (6XX XX XX XX, +237…) -> 9 chiffres, ou null
+  const cleanRiderPhone = (raw: string): string | null => {
+    let d = raw.replace(/[\s.\-()]/g, '');
+    if (d.startsWith('+237')) d = d.slice(4);
+    else if (d.startsWith('00237')) d = d.slice(5);
+    else if (d.startsWith('237') && d.length === 12) d = d.slice(3);
+    return /^6\d{8}$/.test(d) ? d : null;
+  };
+
+  // Activer « pour un proche » : le départ doit être celui du proche, pas la position du payeur
+  // (qui peut être à l'autre bout du monde).
+  const toggleForSomeone = (value: boolean) => {
+    setForSomeone(value);
+    if (value) {
+      setPickupLocated(false);
+      setPickupAddress('');
+    }
+  };
+
+  /** Message WhatsApp pour le proche : code de départ + lien de suivi en direct. */
+  const sendToRider = async (ride: { riderName?: string | null; riderPhone?: string | null; startCode?: string; trackUrl?: string }) => {
+    const name = ride.riderName || riderName.trim();
+    const phone = ride.riderPhone || cleanRiderPhone(riderPhone);
+    const message =
+      `Bonjour ${name}, ${authUser?.firstName || 'votre proche'} vous a commandé une course 237GO 🚗\n\n` +
+      `Code à donner au chauffeur avant de partir : ${ride.startCode}\n\n` +
+      `Suivez votre chauffeur en direct ici : ${ride.trackUrl}`;
+    if (phone) {
+      try {
+        await Linking.openURL(`https://wa.me/237${phone}?text=${encodeURIComponent(message)}`);
+        return;
+      } catch {
+        /* WhatsApp absent : on passe par le menu de partage */
+      }
+    }
+    await shareText(message, 'Course 237GO');
+  };
+
   const onStopPicked = (place: PickedPlace) => {
     if (stopEditIndex === null) return;
     const stop = { lat: place.lat, lng: place.lng, address: place.label };
@@ -384,6 +428,16 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
     if (!dropoffAddress) {
       Alert.alert('Attention', 'Choisissez votre destination sur la carte.');
       return;
+    }
+    if (forSomeone) {
+      if (riderName.trim().length < 2) {
+        Alert.alert('Votre proche', 'Indiquez le nom de la personne qui sera transportée.');
+        return;
+      }
+      if (!cleanRiderPhone(riderPhone)) {
+        Alert.alert('Votre proche', 'Indiquez son numéro mobile camerounais (ex. 6 90 12 34 56). Le chauffeur l\'appellera.');
+        return;
+      }
     }
     // La destination vient déjà du sélecteur (coordonnées exactes) : pas de géocodage incertain
     try {
@@ -429,6 +483,7 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
         pickup: { ...pickup, address: pickupWithLandmark },
         dropoff: { ...dropoff, address: dropoffWithLandmark },
         stops,
+        rider: forSomeone ? { name: riderName.trim(), phone: cleanRiderPhone(riderPhone) as string } : null,
         vehicleType: selectedVehicle,
         paymentMethod: methodToSend,
         proposedPrice: proposedPrice ? parseFloat(proposedPrice) : undefined,
@@ -436,6 +491,18 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
         luggageSize,
       });
       setStep('waiting');
+      // Course pour un proche : proposer tout de suite d'envoyer le code et le lien de suivi
+      const created = useRideStore.getState().currentRide;
+      if (forSomeone && created?.startCode) {
+        Alert.alert(
+          `Course commandée pour ${created.riderName || riderName.trim()} ✅`,
+          `Envoyez-lui maintenant son code de départ (${created.startCode}) et le lien pour suivre le chauffeur. Il donnera ce code au chauffeur avant de partir.`,
+          [
+            { text: 'Plus tard', style: 'cancel' },
+            { text: '📲 Envoyer par WhatsApp', onPress: () => { sendToRider(created); } },
+          ]
+        );
+      }
     } catch (error: any) {
       Alert.alert(
         'Erreur',
@@ -526,11 +593,75 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
 
   const eta = driverEta();
 
+  // Course commandée pour un proche : code de départ à lui transmettre + envoi par WhatsApp
+  const renderRiderCard = () => {
+    if (!currentRide?.riderName || !currentRide.startCode) return null;
+    return (
+      <View style={styles.riderCard}>
+        <Text style={styles.riderCardTitle}>👥 Course pour {currentRide.riderName}</Text>
+        <Text style={styles.riderCode} accessibilityLabel={`Code de départ : ${currentRide.startCode.split('').join(' ')}`}>
+          {currentRide.startCode}
+        </Text>
+        <Text style={styles.riderCardHint}>
+          {currentRide.riderName} donne ce code au chauffeur avant de partir. Le chauffeur l'appelle directement.
+        </Text>
+        <TouchableOpacity
+          style={styles.riderSendBtn}
+          onPress={() => sendToRider(currentRide)}
+          accessibilityRole="button"
+          accessibilityLabel={`Envoyer le code et le lien de suivi à ${currentRide.riderName}`}
+        >
+          <Text style={styles.riderSendText}>📲 Envoyer le code et le suivi à {currentRide.riderName}</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  };
+
   // Step: Entrer les adresses
   if (step === 'location') {
     return (
       <ScrollView style={styles.scrollBg} contentContainerStyle={[styles.confirmScroll, safeScroll]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <Text style={styles.title}>Où allez-vous ?</Text>
+
+        {/* Commander pour un proche (ex. depuis l'étranger) : vous payez, il voyage */}
+        <TouchableOpacity
+          style={[styles.riderToggle, forSomeone && styles.riderToggleOn]}
+          onPress={() => toggleForSomeone(!forSomeone)}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: forSomeone }}
+          accessibilityLabel="Commander cette course pour un proche"
+        >
+          <Text style={styles.riderToggleText}>
+            {forSomeone ? '✅' : '👥'} C'est pour un proche (je commande et je paie pour lui)
+          </Text>
+        </TouchableOpacity>
+        {forSomeone && (
+          <View style={styles.riderBox}>
+            <TextInput
+              style={styles.landmarkInput}
+              placeholder="Nom de votre proche"
+              value={riderName}
+              onChangeText={setRiderName}
+              maxLength={60}
+              placeholderTextColor={colors.textLight}
+              accessibilityLabel="Nom de votre proche"
+            />
+            <TextInput
+              style={styles.landmarkInput}
+              placeholder="Son numéro au Cameroun (ex. 6 90 12 34 56)"
+              value={riderPhone}
+              onChangeText={setRiderPhone}
+              keyboardType="phone-pad"
+              maxLength={20}
+              placeholderTextColor={colors.textLight}
+              accessibilityLabel="Numéro de votre proche"
+            />
+            <Text style={styles.stopsHint}>
+              Choisissez ci-dessous le départ de votre proche sur la carte. Le chauffeur l'appellera. Votre proche
+              recevra un code à 4 chiffres à lui donner avant de partir, et pourra suivre le chauffeur en direct.
+            </Text>
+          </View>
+        )}
 
         {/* Carte avec la position du passager */}
         <RideMap pickup={pickupCoords} height={180} pickupLabel={pickupAddress} />
@@ -764,6 +895,12 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
 
         {/* Résumé */}
         <View style={styles.summaryCard}>
+          {forSomeone && (
+            <>
+              <Text style={styles.summaryLabel}>Passager :</Text>
+              <Text style={styles.summaryValue}>{riderName.trim()} ({riderPhone.trim()})</Text>
+            </>
+          )}
           <Text style={styles.summaryLabel}>De:</Text>
           <Text style={styles.summaryValue}>{pickupAddress}</Text>
           {stops.map((stop, index) => (
@@ -907,6 +1044,8 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
           </Text>
         )}
 
+        {renderRiderCard()}
+
         {/* Booster : pas de chauffeur ? On ajoute quelques francs pour attirer les chauffeurs proches */}
         <View style={styles.boostBox}>
           <Text style={styles.boostTitle}>🚀 Pas de chauffeur ? Boostez votre prix</Text>
@@ -1017,7 +1156,9 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
           Prix : {(currentRide.finalPrice || currentRide.estimatedPrice).toLocaleString()} XAF
         </Text>
         <Text style={[styles.waitingSubtitle, { textAlign: 'center', marginTop: spacing.md, paddingHorizontal: spacing.lg }]}>
-          Confirmez votre arrivée pour libérer le paiement au chauffeur. Le paiement reste protégé jusqu'à votre validation.
+          {currentRide.riderName
+            ? `Si ${currentRide.riderName} est bien arrivé, confirmez pour payer le chauffeur. Sans action de votre part, le paiement lui sera versé automatiquement dans 30 minutes. Un problème ? Signalez-le avant.`
+            : 'Confirmez votre arrivée pour libérer le paiement au chauffeur. Le paiement reste protégé jusqu\'à votre validation.'}
         </Text>
 
         <TouchableOpacity
@@ -1081,6 +1222,8 @@ export default function RideScreen({ navigation, route }: { navigation: any; rou
           {currentRide?.status === 'DRIVER_ARRIVING' && '🚗 Chauffeur arrive'}
           {currentRide?.status === 'IN_PROGRESS' && '🛣️ En course'}
         </Text>
+
+        {renderRiderCard()}
 
         {!!currentRide?.stops?.length && (
           <Text style={styles.stopsHint}>
@@ -1291,6 +1434,53 @@ const styles = StyleSheet.create({
     backgroundColor: colors.success,
     marginRight: spacing.sm,
   },
+  riderToggle: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
+  },
+  riderToggleOn: {
+    borderColor: colors.primary,
+    backgroundColor: '#E8F5E9',
+  },
+  riderToggleText: {
+    fontSize: typography.sm,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  riderBox: {
+    marginBottom: spacing.sm,
+  },
+  riderCard: {
+    alignSelf: 'stretch',
+    backgroundColor: '#E8F5E9',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#A5D6A7',
+    padding: spacing.md,
+    marginTop: spacing.lg,
+  },
+  riderCardTitle: { fontSize: typography.sm, fontWeight: '800', color: colors.text },
+  riderCode: {
+    fontSize: 34,
+    fontWeight: '900',
+    letterSpacing: 8,
+    color: colors.primary,
+    textAlign: 'center',
+    marginVertical: spacing.sm,
+  },
+  riderCardHint: { fontSize: typography.xs, color: colors.textSecondary, textAlign: 'center' },
+  riderSendBtn: {
+    backgroundColor: '#25D366',
+    borderRadius: 10,
+    paddingVertical: spacing.sm,
+    alignItems: 'center',
+    marginTop: spacing.sm,
+  },
+  riderSendText: { color: '#fff', fontWeight: '800', fontSize: typography.sm },
   dotStop: {
     width: 12,
     height: 12,

@@ -43,6 +43,11 @@ interface Ride {
   dropoffAddress: string;
   /** Arrêts intermédiaires choisis par le passager. */
   stops?: { lat: number; lng: number; address: string }[] | null;
+  /** Course commandée pour un proche : son nom, le code à 4 chiffres à lui donner, et le lien de suivi. */
+  riderName?: string | null;
+  riderPhone?: string | null;
+  startCode?: string;
+  trackUrl?: string;
   estimatedPrice: number;
   /** Prix proposé par le passager ; devient le prix convenu quand il choisit une offre. */
   proposedPrice?: number | null;
@@ -77,6 +82,8 @@ interface RideState {
     dropoff: Location;
     /** Arrêts intermédiaires (3 au plus), dans l'ordre du trajet. */
     stops?: Location[];
+    /** Course pour un proche au Cameroun : le chauffeur l'appelle, il reçoit un code de départ. */
+    rider?: { name: string; phone: string } | null;
     vehicleType: string;
     paymentMethod: string;
     proposedPrice?: number;
@@ -143,6 +150,8 @@ export const useRideStore = create<RideState>((set, get) => ({
         dropoffLng: data.dropoff.lng,
         dropoffAddress: data.dropoff.address,
         stops: (data.stops || []).map((s) => ({ lat: s.lat, lng: s.lng, address: s.address })),
+        riderName: data.rider?.name,
+        riderPhone: data.rider?.phone,
         vehicleType: data.vehicleType,
         paymentMethod: data.paymentMethod,
         proposedPrice: data.proposedPrice,
@@ -236,6 +245,8 @@ export const useRideStore = create<RideState>((set, get) => ({
                 driver: fresh.driver || state.currentRide.driver,
                 finalPrice: fresh.finalPrice ?? state.currentRide.finalPrice,
                 proposedPrice: fresh.proposedPrice ?? state.currentRide.proposedPrice,
+                startCode: fresh.startCode ?? state.currentRide.startCode,
+                trackUrl: fresh.trackUrl ?? state.currentRide.trackUrl,
                 // Les offres reçues : la liste du serveur fait foi (elle contient aussi celles
                 // dont l'événement temps réel aurait été manqué, et retire les expirées).
                 offers: fresh.status === 'PENDING' ? (fresh.offers ?? state.currentRide.offers ?? []) : [],

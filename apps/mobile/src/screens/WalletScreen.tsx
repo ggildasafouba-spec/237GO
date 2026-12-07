@@ -17,7 +17,12 @@ import { useAuthStore } from '../store/authStore';
 import { useSafeScreen } from '../hooks/useSafeScreen';
 import { colors, spacing, typography } from '../theme';
 
-type PaymentProvider = 'ORANGE_MONEY' | 'MTN_MOMO' | 'EXPRESS_UNION';
+type PaymentProvider = 'ORANGE_MONEY' | 'MTN_MOMO' | 'EXPRESS_UNION' | 'CARD';
+
+// Carte bancaire : proposée seulement aux comptes internationaux (diaspora), qui n'ont pas de
+// numéro Mobile Money camerounais. La page de paiement NotchPay accepte les cartes pour le Cameroun.
+// À valider par une vraie recharge de test avant de communiquer dessus.
+const cardProvider = { id: 'CARD' as PaymentProvider, name: 'Carte bancaire (Visa / Mastercard)', icon: '💳', color: '#1A73E8' };
 
 // Moyens de recharge réellement supportés par la passerelle (CinetPay Cameroun) :
 // Orange Money et MTN Mobile Money. Le paiement par carte et Express Union ne
@@ -33,9 +38,16 @@ export default function WalletScreen() {
   const { user } = useAuthStore();
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<'deposit' | 'withdraw' | 'loyalty'>('deposit');
+  // La carte ne sert qu'à recharger : au retrait, on revient à un moyen Mobile Money
+  useEffect(() => {
+    if (activeTab !== 'deposit') setSelectedProvider((p) => (p === 'CARD' ? 'ORANGE_MONEY' : p));
+  }, [activeTab]);
   const [amount, setAmount] = useState('');
-  const [selectedProvider, setSelectedProvider] = useState<PaymentProvider>('ORANGE_MONEY');
-  const [phone, setPhone] = useState(user?.phone || '');
+  // Compte international (diaspora) : numéro commençant par + mais pas +237
+  const isInternational = !!user?.phone && user.phone.startsWith('+') && !user.phone.startsWith('+237');
+  const [selectedProvider, setSelectedProvider] = useState<PaymentProvider>(isInternational ? 'CARD' : 'ORANGE_MONEY');
+  // Un numéro étranger n'est pas un numéro Mobile Money : on laisse le champ vide
+  const [phone, setPhone] = useState(isInternational ? '' : user?.phone || '');
   const [isProcessing, setIsProcessing] = useState(false);
   // URL de paiement NotchPay en attente : affichée comme bouton de secours
   // si l'ouverture automatique du navigateur échoue.
@@ -125,14 +137,15 @@ export default function WalletScreen() {
       Alert.alert('Montant trop faible', 'Le montant minimum de recharge est 100 XAF.');
       return;
     }
-    if (!phone.match(/^6[0-9]{8}$/)) {
+    const byCard = selectedProvider === 'CARD';
+    if (!byCard && !phone.match(/^6[0-9]{8}$/)) {
       Alert.alert('Numéro requis', 'Entrez un numéro Mobile Money valide (format 6XXXXXXXX) pour la recharge.');
       return;
     }
 
     setIsProcessing(true);
     try {
-      const result = await deposit(numAmount, selectedProvider, phone);
+      const result = await deposit(numAmount, selectedProvider, byCard ? undefined : phone);
 
       if (result.paymentUrl) {
         // Ouvrir la page de paiement sécurisée (NotchPay) : l'utilisateur paie
@@ -310,7 +323,7 @@ export default function WalletScreen() {
 
           {/* Provider selection */}
           <Text style={styles.label}>Via</Text>
-          {providers.map((provider) => (
+          {(activeTab === 'deposit' && isInternational ? [cardProvider, ...providers] : providers).map((provider) => (
             <TouchableOpacity
               key={provider.id}
               style={[styles.providerCard, selectedProvider === provider.id && styles.providerSelected]}
@@ -326,19 +339,27 @@ export default function WalletScreen() {
           ))}
 
           {/* Numéro de téléphone (requis pour MoMo / Orange, dépôt comme retrait) */}
-          <Text style={styles.label}>
-            {activeTab === 'deposit' ? 'Numéro à débiter' : 'Numéro à créditer'}
-          </Text>
-          <TextInput
-            style={styles.phoneInput}
-            placeholder="Numéro Mobile Money (6XXXXXXXX)"
-            value={phone}
-            onChangeText={setPhone}
-            keyboardType="phone-pad"
-            maxLength={9}
-            placeholderTextColor={colors.textLight}
-            accessibilityLabel="Numéro de téléphone Mobile Money"
-          />
+          {selectedProvider === 'CARD' && activeTab === 'deposit' ? (
+            <Text style={styles.cardHint}>
+              💳 Vous allez être redirigé vers une page de paiement sécurisée pour saisir votre carte. Le montant est en francs CFA (XAF) : votre banque convertit depuis votre devise.
+            </Text>
+          ) : (
+            <>
+              <Text style={styles.label}>
+                {activeTab === 'deposit' ? 'Numéro à débiter' : 'Numéro à créditer'}
+              </Text>
+              <TextInput
+                style={styles.phoneInput}
+                placeholder="Numéro Mobile Money (6XXXXXXXX)"
+                value={phone}
+                onChangeText={setPhone}
+                keyboardType="phone-pad"
+                maxLength={9}
+                placeholderTextColor={colors.textLight}
+                accessibilityLabel="Numéro de téléphone Mobile Money"
+              />
+            </>
+          )}
 
           <TouchableOpacity
             style={[styles.button, isProcessing && styles.buttonDisabled]}
@@ -578,6 +599,12 @@ const styles = StyleSheet.create({
     fontSize: typography.md,
     color: colors.primary,
     fontWeight: '700',
+  },
+  cardHint: {
+    fontSize: typography.sm,
+    color: colors.textSecondary,
+    marginBottom: spacing.md,
+    lineHeight: 20,
   },
   phoneInput: {
     backgroundColor: '#fff',

@@ -211,6 +211,8 @@ model Ride {
   passengerCount  Int        @default(1)   // nombre de passagers
   luggageSize     String?                  // NONE | SMALL | LARGE
   stops           Json?                    // arrêts intermédiaires [{lat,lng,address}], 3 au plus
+  riderName       String?                  // course pour un proche : nom de la personne transportée
+  riderPhone      String?                  // son numéro camerounais (9 chiffres) : le chauffeur l'appelle
   paymentMethod   PaymentMethod
   isPaid          Boolean    @default(false)
   startedAt       DateTime?

@@ -30,6 +30,7 @@ import { JWT_KEY, JWT_VERIFY_OPTIONS } from './lib/jwtSecret';
 import { isAllowedOrigin } from './lib/allowedOrigins';
 import { resumePendingDispatches } from './services/matching.service';
 import { startHotZoneAlerts } from './services/hotZoneAlerts.service';
+import { startRideAutoRelease } from './services/rideAutoRelease.service';
 import { errorHandler } from './middleware/error.middleware';
 
 dotenv.config();
@@ -265,6 +266,9 @@ httpServer.listen(PORT, () => {
 
   // Alertes aux chauffeurs libres quand des passagers attendent près d'eux (zones chaudes)
   startHotZoneAlerts(io);
+
+  // Courses commandées pour un proche : paiement libéré 30 min après la fin si pas de litige
+  startRideAutoRelease(io);
 
   // Relancer la recherche de chauffeurs pour les demandes restées en attente
   // (les timers d'élargissement du rayon sont perdus à chaque redémarrage).
