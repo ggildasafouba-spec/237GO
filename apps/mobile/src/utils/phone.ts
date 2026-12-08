@@ -1,6 +1,6 @@
 // Affiche un numéro de téléphone avec son indicatif correct.
 // - Numéro déjà au format international (commence par +) => affiché tel quel
-//   (ex. diaspora : +33650222478)
+//   (ex. diaspora : +221770000000)
 // - Numéro local camerounais (ex. 6XXXXXXXX) => préfixé +237
 export function formatPhone(phone: string | null | undefined): string {
   const p = (phone || '').trim();
