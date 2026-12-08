@@ -13,7 +13,7 @@ export const LEGAL_URLS = {
 export const SUPPORT = {
   whatsapp: '+237640133340',
   whatsappLabel: '+237 640 13 33 40',
-  email: 'contact@237go.app',
+  email: 'contact.mboamarket@gmail.com',
 };
 
 export async function openUrl(url: string) {

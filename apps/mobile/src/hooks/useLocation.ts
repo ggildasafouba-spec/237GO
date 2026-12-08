@@ -187,7 +187,7 @@ export function useLocation(): UseLocationReturn {
     const res = await fetch(url, {
       headers: {
         // Nominatim exige un User-Agent identifiant l'application.
-        'User-Agent': '237GO/1.0 (support@237go.app)',
+        'User-Agent': '237GO/1.0 (contact.mboamarket@gmail.com)',
       },
     });
     if (!res.ok) return null;
