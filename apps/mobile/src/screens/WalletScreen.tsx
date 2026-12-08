@@ -19,6 +19,10 @@ import { colors, spacing, typography } from '../theme';
 
 type PaymentProvider = 'ORANGE_MONEY' | 'MTN_MOMO' | 'EXPRESS_UNION' | 'CARD';
 
+// CinetPay (support, décembre 2026) : le paiement par carte n'est pas encore opérationnel en production
+// et ne peut pas être activé sur notre compte marchand. À passer à true quand CinetPay l'annonce.
+const CARD_ENABLED = false;
+
 // Carte bancaire : proposée seulement aux comptes internationaux (diaspora), qui n'ont pas de
 // numéro Mobile Money camerounais. La page de paiement NotchPay accepte les cartes pour le Cameroun.
 // À valider par une vraie recharge de test avant de communiquer dessus.
@@ -45,7 +49,7 @@ export default function WalletScreen() {
   const [amount, setAmount] = useState('');
   // Compte international (diaspora) : numéro commençant par + mais pas +237
   const isInternational = !!user?.phone && user.phone.startsWith('+') && !user.phone.startsWith('+237');
-  const [selectedProvider, setSelectedProvider] = useState<PaymentProvider>(isInternational ? 'CARD' : 'ORANGE_MONEY');
+  const [selectedProvider, setSelectedProvider] = useState<PaymentProvider>(CARD_ENABLED && isInternational ? 'CARD' : 'ORANGE_MONEY');
   // Un numéro étranger n'est pas un numéro Mobile Money : on laisse le champ vide
   const [phone, setPhone] = useState(isInternational ? '' : user?.phone || '');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -326,7 +330,7 @@ export default function WalletScreen() {
             <View style={styles.diasporaBox}>
               <Text style={styles.diasporaTitle}>🌍 Vous êtes à l'étranger ?</Text>
               <Text style={styles.diasporaText}>
-                Si le paiement par carte ne fonctionne pas, passez par un proche au Cameroun :{'\n'}
+                Le paiement par carte n'est pas encore disponible. Passez par un proche au Cameroun :{'\n'}
                 • Choisissez Orange Money ou MTN, puis saisissez le numéro Mobile Money de votre proche. Il confirme le paiement sur son téléphone et votre portefeuille est crédité.{'\n'}
                 • Ou envoyez-lui de l'argent (Western Union, Wave, Orange Money…) : il peut alors commander la course lui-même, ou recharger son propre portefeuille.
               </Text>
@@ -335,7 +339,7 @@ export default function WalletScreen() {
 
           {/* Provider selection */}
           <Text style={styles.label}>Via</Text>
-          {(activeTab === 'deposit' && isInternational ? [cardProvider, ...providers] : providers).map((provider) => (
+          {(CARD_ENABLED && activeTab === 'deposit' && isInternational ? [cardProvider, ...providers] : providers).map((provider) => (
             <TouchableOpacity
               key={provider.id}
               style={[styles.providerCard, selectedProvider === provider.id && styles.providerSelected]}
