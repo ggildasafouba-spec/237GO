@@ -81,4 +81,4 @@ export function withdrawalLockedUntil(passwordChangedAt: Date | null | undefined
 }
 
 // Numéro WhatsApp du support (modifiable sur Railway sans toucher au code)
-export const SUPPORT_WHATSAPP = (process.env.SUPPORT_WHATSAPP || '+33650222474').trim();
+export const SUPPORT_WHATSAPP = (process.env.SUPPORT_WHATSAPP || '+237640133340').trim();

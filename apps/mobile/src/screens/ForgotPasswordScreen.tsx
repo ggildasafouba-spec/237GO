@@ -38,7 +38,7 @@ export default function ForgotPasswordScreen({ navigation }: { navigation: any }
   // Le code n'est JAMAIS affiché : il arrive par email, SMS, ou via le support WhatsApp
   const [channel, setChannel] = useState<'email' | 'sms' | 'support' | null>(null);
   const [sentTo, setSentTo] = useState('');
-  const [supportWhatsapp, setSupportWhatsapp] = useState('+33650222474');
+  const [supportWhatsapp, setSupportWhatsapp] = useState('+237640133340');
   const [newPassword, setNewPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);

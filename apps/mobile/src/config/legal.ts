@@ -11,8 +11,8 @@ export const LEGAL_URLS = {
 
 /** Contacts du support 237GO. */
 export const SUPPORT = {
-  whatsapp: '+33650222474',
-  whatsappLabel: '+33 6 50 22 24 74',
+  whatsapp: '+237640133340',
+  whatsappLabel: '+237 640 13 33 40',
   email: 'contact@237go.app',
 };
 
