@@ -6,6 +6,8 @@ import axios from 'axios';
 const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
 // Adresse d'expéditeur vérifiée sur Resend (ex: "237GO <no-reply@237go.app>").
 const MAIL_FROM = process.env.MAIL_FROM || '237GO <onboarding@resend.dev>';
+// Les réponses des utilisateurs à nos emails arrivent sur cette boîte (modifiable sur Railway : MAIL_REPLY_TO).
+const MAIL_REPLY_TO = (process.env.MAIL_REPLY_TO || 'contact.mboamarket@gmail.com').trim();
 
 export function isMailConfigured(): boolean {
   return !!RESEND_API_KEY;
@@ -38,7 +40,7 @@ export async function sendMail({ to, subject, html }: SendMailInput): Promise<bo
   try {
     await axios.post(
       'https://api.resend.com/emails',
-      { from: MAIL_FROM, to: [to], subject, html },
+      { from: MAIL_FROM, to: [to], subject, html, reply_to: MAIL_REPLY_TO },
       {
         headers: {
           Authorization: `Bearer ${RESEND_API_KEY}`,
