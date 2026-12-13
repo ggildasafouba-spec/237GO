@@ -14,6 +14,8 @@ export const SUPPORT = {
   whatsapp: '+237640133340',
   whatsappLabel: '+237 640 13 33 40',
   email: 'contact.mboamarket@gmail.com',
+  /** Chaîne WhatsApp officielle : annonces et nouveautés. */
+  whatsappChannel: 'https://whatsapp.com/channel/0029VbEVUit9Bb5qiizTRg2z',
 };
 
 export async function openUrl(url: string) {

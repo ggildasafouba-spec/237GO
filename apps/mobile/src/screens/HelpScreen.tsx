@@ -104,6 +104,14 @@ export default function HelpScreen({ navigation }: { navigation: any }) {
         </View>
         <Text style={styles.arrow}>→</Text>
       </TouchableOpacity>
+      <TouchableOpacity style={styles.contact} onPress={() => openUrl(SUPPORT.whatsappChannel)} accessibilityRole="button">
+        <Text style={styles.contactIcon}>📢</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.contactTitle}>Chaîne WhatsApp 237GO</Text>
+          <Text style={styles.contactSub}>Annonces et nouveautés</Text>
+        </View>
+        <Text style={styles.arrow}>→</Text>
+      </TouchableOpacity>
       <TouchableOpacity style={styles.contact} onPress={() => openEmailSupport()} accessibilityRole="button">
         <Text style={styles.contactIcon}>✉️</Text>
         <View style={{ flex: 1 }}>
