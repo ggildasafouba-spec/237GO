@@ -18,7 +18,7 @@ import type { Server } from 'socket.io';
 import { prisma } from './prisma';
 import { AppError } from '../middleware/error.middleware';
 import { refundFunds, confirmSide } from '../services/escrow.service';
-import { getCommissionRate } from './pricingSettings';
+import { getPricingSettings, computeCommission } from './pricingSettings';
 import { dispatchToNearbyDrivers, deliveryRequestPayload } from '../services/matching.service';
 
 const ACTIVE = ['PENDING', 'ACCEPTED', 'PICKING_UP', 'IN_TRANSIT'] as const;
@@ -31,7 +31,10 @@ function distanceKm(aLat: number, aLng: number, bLat: number, bLng: number): num
   return R * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
-const commissionOf = (amount: number, rate: number) => Math.round(amount * rate);
+// Commission d'un séquestre : selon son mode de paiement (espèces / portefeuille), avec minimum par service.
+type CommissionSettings = Awaited<ReturnType<typeof getPricingSettings>>;
+const commissionOf = (settings: CommissionSettings, amount: number, paymentMethod: string) =>
+  computeCommission(settings, amount, { paymentMethod });
 
 /** Le restaurant demande un livreur 237GO pour une de ses commandes. */
 export async function requestCourier(orderId: string, merchantUserId: string, io: Server) {
@@ -121,7 +124,7 @@ export async function cancelCourierRequest(orderId: string, merchantUserId: stri
  * pour un paiement propre au livreur (même argent, déjà bloqué : rien n'est redébité).
  */
 export async function attachCourierPayment(deliveryId: string, marketOrderId: string, driverId: string) {
-  const rate = await getCommissionRate();
+  const settings = await getPricingSettings();
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`escrow:MARKET:${marketOrderId}`}))`;
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`escrow:DELIVERY:${deliveryId}`}))`;
@@ -136,13 +139,13 @@ export async function attachCourierPayment(deliveryId: string, marketOrderId: st
 
     const fee = Math.min(order.deliveryFee, market.amount);
     const rest = market.amount - fee;
-    await tx.escrow.update({ where: { id: market.id }, data: { amount: rest, commission: commissionOf(rest, rate) } });
+    await tx.escrow.update({ where: { id: market.id }, data: { amount: rest, commission: commissionOf(settings, rest, market.paymentMethod) } });
     await tx.escrow.create({
       data: {
         serviceType: 'DELIVERY',
         serviceId: deliveryId,
         amount: fee,
-        commission: commissionOf(fee, rate),
+        commission: commissionOf(settings, fee, market.paymentMethod),
         payerId: order.customerId,
         payeeId: driverId,
         paymentMethod: market.paymentMethod,
@@ -158,7 +161,7 @@ export async function attachCourierPayment(deliveryId: string, marketOrderId: st
  */
 export async function releaseCourier(deliveryId: string, marketOrderId: string, io: Server) {
   let orphanEscrowId: string | null = null;
-  const rate = await getCommissionRate();
+  const settings = await getPricingSettings();
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`escrow:MARKET:${marketOrderId}`}))`;
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`escrow:DELIVERY:${deliveryId}`}))`;
@@ -166,7 +169,7 @@ export async function releaseCourier(deliveryId: string, marketOrderId: string, 
     const market = await tx.escrow.findFirst({ where: { serviceType: 'MARKET', serviceId: marketOrderId, status: 'HELD' } });
     if (courier && market) {
       const back = market.amount + courier.amount;
-      await tx.escrow.update({ where: { id: market.id }, data: { amount: back, commission: commissionOf(back, rate) } });
+      await tx.escrow.update({ where: { id: market.id }, data: { amount: back, commission: commissionOf(settings, back, market.paymentMethod) } });
       await tx.escrow.update({
         where: { id: courier.id },
         data: { status: 'REFUNDED', refundedAt: new Date(), resolvedBy: 'courier-reassigned' },

@@ -4,6 +4,7 @@ import { body, validationResult } from 'express-validator';
 import { authenticate, AuthRequest } from '../middleware/auth.middleware';
 import { AppError } from '../middleware/error.middleware';
 import { processPayment, verifyDepositTransaction, confirmDeposit } from '../services/payment.service';
+import { getPricingSettings } from '../lib/pricingSettings';
 import { redeemLoyaltyPoints, addLoyaltyPoints, computeTier } from '../services/loyalty.service';
 import { withdrawalLockedUntil, WITHDRAWAL_LOCK_HOURS } from '../lib/security';
 
@@ -89,6 +90,16 @@ router.get('/balance', authenticate, async (req: AuthRequest, res: Response) => 
   }
 });
 
+// Bonus de recharge en vigueur (affiché dans l'app seulement s'il est actif)
+router.get('/bonus', authenticate, async (_req: AuthRequest, res: Response) => {
+  try {
+    const s = await getPricingSettings();
+    res.json({ success: true, data: { percent: s.bonusRechargePercent, threshold: s.bonusRechargeThreshold } });
+  } catch {
+    res.status(500).json({ success: false, message: 'Erreur' });
+  }
+});
+
 // Recharger le portefeuille
 router.post(
   '/deposit',
@@ -126,9 +137,12 @@ router.post(
 
       const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
 
-      // Bonus de recharge : 5% pour les recharges >= 5000 XAF.
+      // Bonus de recharge : réglable dans l'admin (désactivé par défaut : c'est un coût pour 237GO).
       // Pas de bonus sur un paiement direct de service (sinon 5% offerts sur chaque course).
-      const bonus = !isServicePayment && amount >= 5000 ? Math.floor(amount * 0.05) : 0;
+      const pricing = await getPricingSettings();
+      const bonus = !isServicePayment && pricing.bonusRechargePercent > 0 && amount >= pricing.bonusRechargeThreshold
+        ? Math.floor((amount * pricing.bonusRechargePercent) / 100)
+        : 0;
 
       // Créer la transaction EN ATTENTE (le crédit se fera via le webhook ou la vérification)
       const transaction = await prisma.transaction.create({

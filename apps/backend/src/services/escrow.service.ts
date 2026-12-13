@@ -3,7 +3,7 @@ import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/error.middleware';
 import { addLoyaltyPoints } from './loyalty.service';
 import { sendPushNotification } from './notification.service';
-import { getCommissionRate } from '../lib/pricingSettings';
+import { getCommissionAmount } from '../lib/pricingSettings';
 
 // Taux de commission de la plateforme : réglable depuis l'admin (Paramètres), 10 % par défaut.
 // Il est lu au moment du blocage et ENREGISTRÉ avec chaque séquestre : changer le taux ne
@@ -46,8 +46,9 @@ export interface HoldFundsParams {
 export async function holdFunds(params: HoldFundsParams) {
   const { amount, payerId, payeeId, paymentMethod, serviceType, serviceId } = params;
 
-  // Taux au moment du blocage : pour une course, il est réduit aux heures de pointe
-  const commission = Math.round(amount * (await getCommissionRate({ serviceType, at: new Date() })));
+  // Commission au moment du blocage : selon le mode de paiement (espèces / portefeuille), réduite aux
+  // heures de pointe pour une course, avec un minimum par service.
+  const commission = await getCommissionAmount(amount, { serviceType, paymentMethod, at: new Date() });
 
   return prisma.$transaction(async (tx) => {
     // VERROU par service : sans lui, deux transactions simultanées lisent toutes les deux
@@ -390,8 +391,6 @@ export async function isServiceCompleted(serviceType: EscrowServiceType, service
  */
 export async function cancelWithRefund(escrowId: string, refundRatio: number, cancelledBy: string) {
   const ratio = Math.min(Math.max(refundRatio, 0), 1);
-  const commissionRate = await getCommissionRate();
-
   const result = await prisma.$transaction(async (tx) => {
     const current = await tx.escrow.findUnique({ where: { id: escrowId } });
     if (!current) throw new AppError('Paiement introuvable', 404);
@@ -406,7 +405,7 @@ export async function cancelWithRefund(escrowId: string, refundRatio: number, ca
 
     const refund = Math.round(current.amount * ratio);
     const kept = current.amount - refund;
-    const keptCommission = Math.round(kept * commissionRate);
+    const keptCommission = await getCommissionAmount(kept, { paymentMethod: current.paymentMethod });
     const providerShare = kept - keptCommission;
     const ref = current.serviceId.substring(0, 8);
 

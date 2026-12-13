@@ -11,7 +11,7 @@ import { dispatchToNearbyDrivers, rideRequestPayload, renotifyBoostedRide } from
 import { SERVICE_PAYMENT_METHODS, SERVICE_PAYMENT_ERROR } from '../lib/paymentMethods';
 import { PUBLIC_USER_SELECT, PUBLIC_DRIVER_PROFILE_SELECT } from '../lib/publicSelects';
 import {
-  getPricingSettings, getCommissionRate, computeRideQuote, estimateDurationMin, peakStatus, peakWindowLabel,
+  getPricingSettings, getCommissionAmount, computeRideQuote, estimateDurationMin, peakStatus, peakWindowLabel,
 } from '../lib/pricingSettings';
 import { computeHotZones } from '../lib/hotZones';
 import { parseStops, storedStops, routeDistanceKm, MAX_STOPS, STOP_WAIT_MIN } from '../lib/rideStops';
@@ -219,7 +219,7 @@ const ACTIVE_RIDE_STATUSES = ['ACCEPTED', 'DRIVER_ARRIVING', 'IN_PROGRESS'] as c
  */
 async function assertCashCommissionCovered(driverId: string, paymentMethod: string, price: number) {
   if (paymentMethod !== 'CASH') return;
-  const commission = Math.round(price * (await getCommissionRate({ serviceType: 'RIDE' })));
+  const commission = await getCommissionAmount(price, { serviceType: 'RIDE', paymentMethod: 'CASH' });
   const wallet = await prisma.wallet.findUnique({ where: { userId: driverId } });
   if (!wallet || wallet.balance < commission) {
     throw new AppError(

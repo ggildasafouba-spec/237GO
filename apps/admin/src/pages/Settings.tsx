@@ -9,7 +9,10 @@ interface Pricing {
   tariffs: Record<VehicleKey, Tariff>;
   airportFare: number;
   commissionPercent: number;
+  walletCommissionPercent: number;
+  minCommission: number;
   peakCommissionPercent: number;
+  peakWalletCommissionPercent: number;
   peakWindows: { start: number; end: number }[];
   hotZoneAlerts: boolean;
   loyaltyPointsPerXAF: number;
@@ -27,8 +30,11 @@ const DEFAULT_PRICING: Pricing = {
     CAR_VIP: { minFare: 2000, includedKm: 0, includedMin: 0, perKm: 700, perMin: 50 },
   },
   airportFare: 10000,
-  commissionPercent: 10,
-  peakCommissionPercent: 5,
+  commissionPercent: 12,
+  walletCommissionPercent: 15,
+  minCommission: 50,
+  peakCommissionPercent: 8,
+  peakWalletCommissionPercent: 11,
   peakWindows: [
     { start: 6, end: 8 },
     { start: 16, end: 19 },
@@ -36,7 +42,7 @@ const DEFAULT_PRICING: Pricing = {
   hotZoneAlerts: true,
   loyaltyPointsPerXAF: 100,
   bonusRechargeThreshold: 5000,
-  bonusRechargePercent: 5,
+  bonusRechargePercent: 0,
 };
 
 const VEHICLES: { key: VehicleKey; label: string }[] = [
@@ -65,6 +71,13 @@ function exampleFare(t: Tariff, km: number): number {
   const min = Math.ceil(km * 3);
   const raw = t.minFare + t.perKm * Math.max(0, km - t.includedKm) + t.perMin * Math.max(0, min - t.includedMin);
   return Math.ceil(Math.round(raw * 100) / 100 / 10) * 10;
+}
+
+// Même calcul que le serveur (computeCommission) : pourcentage du mode de paiement, avec minimum par service.
+function commissionExample(p: Pricing, amount: number, method: 'CASH' | 'WALLET'): number {
+  const percent = method === 'WALLET' ? p.walletCommissionPercent : p.commissionPercent;
+  if (percent <= 0) return 0;
+  return Math.min(amount, Math.max(Math.round((amount * percent) / 100), p.minCommission > 0 ? Math.round(p.minCommission) : 0));
 }
 
 // Fusionne ce que renvoie le serveur avec les valeurs par défaut (champ manquant = défaut)
@@ -209,7 +222,7 @@ export default function Settings() {
         <div style={styles.grid}>
           <div style={styles.card}>
             <div style={styles.fieldRow}>
-              <label style={styles.label}>Commission 237GO (%)</label>
+              <label style={styles.label}>Commission en espèces (%)</label>
               <input
                 type="number"
                 min={0}
@@ -220,16 +233,49 @@ export default function Settings() {
                 style={styles.input}
               />
             </div>
+            <div style={styles.fieldRow}>
+              <label style={styles.label}>Commission par portefeuille (%)</label>
+              <input
+                type="number"
+                min={0}
+                max={50}
+                step="any"
+                value={pricing.walletCommissionPercent}
+                onChange={(e) => setPricing({ ...pricing, walletCommissionPercent: parseFloat(e.target.value) || 0 })}
+                style={styles.input}
+              />
+            </div>
+            <div style={styles.fieldRow}>
+              <label style={styles.label}>Commission minimale par service (XAF)</label>
+              <input
+                type="number"
+                min={0}
+                max={1000}
+                step={10}
+                value={pricing.minCommission}
+                onChange={(e) => setPricing({ ...pricing, minCommission: parseFloat(e.target.value) || 0 })}
+                style={styles.input}
+              />
+            </div>
             <p style={styles.example}>
-              Prélevée sur les courses, livraisons, commandes du marché, covoiturages et locations. Elle s'applique aux
-              nouveaux paiements : les paiements déjà en cours gardent le taux de leur commande.
+              Prélevée sur les courses, livraisons, commandes du marché, covoiturages et locations. La commission
+              portefeuille est plus haute qu'en espèces car 237GO paie alors les frais de recharge et de retrait de la
+              passerelle de paiement. Le minimum évite de gagner presque rien sur une très petite course. Elle s'applique
+              aux nouveaux paiements : les paiements déjà en cours gardent leur commission.
+            </p>
+            <p style={styles.example}>
+              <strong>Course de 1 200 F</strong> : espèces = <strong>{commissionExample(pricing, 1200, 'CASH')} F</strong> (le chauffeur garde{' '}
+              {(1200 - commissionExample(pricing, 1200, 'CASH')).toLocaleString('fr-FR')} F), portefeuille ={' '}
+              <strong>{commissionExample(pricing, 1200, 'WALLET')} F</strong> (le chauffeur garde{' '}
+              {(1200 - commissionExample(pricing, 1200, 'WALLET')).toLocaleString('fr-FR')} F). Pour comparaison, avec 17 à 23 %
+              (fourchette indiquée pour Yango) le chauffeur garderait 924 à 996 F.
             </p>
           </div>
 
           <div style={styles.card}>
             <h3 style={styles.cardTitle}>🔥 Heures de pointe (courses)</h3>
             <div style={styles.fieldRow}>
-              <label style={styles.label}>Commission en heure de pointe (%)</label>
+              <label style={styles.label}>Heure de pointe, en espèces (%)</label>
               <input
                 type="number"
                 min={0}
@@ -237,6 +283,18 @@ export default function Settings() {
                 step="any"
                 value={pricing.peakCommissionPercent}
                 onChange={(e) => setPricing({ ...pricing, peakCommissionPercent: parseFloat(e.target.value) || 0 })}
+                style={styles.input}
+              />
+            </div>
+            <div style={styles.fieldRow}>
+              <label style={styles.label}>Heure de pointe, par portefeuille (%)</label>
+              <input
+                type="number"
+                min={0}
+                max={50}
+                step="any"
+                value={pricing.peakWalletCommissionPercent}
+                onChange={(e) => setPricing({ ...pricing, peakWalletCommissionPercent: parseFloat(e.target.value) || 0 })}
                 style={styles.input}
               />
             </div>
@@ -273,8 +331,11 @@ export default function Settings() {
 
       {/* Fidélité & recharge : enregistrés mais pas encore appliqués par le serveur */}
       <div style={styles.section}>
-        <h2 style={styles.sectionTitle}>🎁 Fidélité & bonus (pas encore appliqué)</h2>
-        <p style={styles.help}>Ces valeurs sont enregistrées mais le serveur ne les utilise pas encore pour calculer les points ou les bonus.</p>
+        <h2 style={styles.sectionTitle}>🎁 Fidélité & bonus de recharge</h2>
+        <p style={styles.help}>
+          Le bonus de recharge est appliqué par le serveur : c'est de l'argent offert en plus des frais de la passerelle de
+          paiement, donc il est à 0 % par défaut (aucun bonus). Les points de fidélité ne sont pas encore réglables ici.
+        </p>
         <div style={styles.grid}>
           <div style={styles.card}>
             <div style={styles.fieldRow}>
@@ -288,7 +349,7 @@ export default function Settings() {
               <input type="number" value={pricing.bonusRechargeThreshold} onChange={(e) => setPricing({ ...pricing, bonusRechargeThreshold: +e.target.value })} style={styles.input} />
             </div>
             <div style={styles.fieldRow}>
-              <label style={styles.label}>Bonus recharge (%)</label>
+              <label style={styles.label}>Bonus recharge (%), 0 = aucun bonus</label>
               <input type="number" value={pricing.bonusRechargePercent} onChange={(e) => setPricing({ ...pricing, bonusRechargePercent: +e.target.value })} style={styles.input} />
             </div>
           </div>

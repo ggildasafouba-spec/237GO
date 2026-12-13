@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useWalletStore } from '../store/walletStore';
+import api from '../config/api';
 import { useAuthStore } from '../store/authStore';
 import { useSafeScreen } from '../hooks/useSafeScreen';
 import { colors, spacing, typography } from '../theme';
@@ -53,6 +54,8 @@ export default function WalletScreen() {
   // Un numéro étranger n'est pas un numéro Mobile Money : on laisse le champ vide
   const [phone, setPhone] = useState(isInternational ? '' : user?.phone || '');
   const [isProcessing, setIsProcessing] = useState(false);
+  // Bonus de recharge : réglé par l'équipe 237GO (aucun bonus tant que le serveur ne dit pas le contraire)
+  const [bonus, setBonus] = useState({ percent: 0, threshold: 0 });
   // URL de paiement NotchPay en attente : affichée comme bouton de secours
   // si l'ouverture automatique du navigateur échoue.
   const [pendingPaymentUrl, setPendingPaymentUrl] = useState<string | null>(null);
@@ -319,9 +322,9 @@ export default function WalletScreen() {
             accessibilityLabel="Montant personnalisé"
           />
 
-          {amount && parseFloat(amount) >= 5000 && activeTab === 'deposit' && (
+          {bonus.percent > 0 && amount && parseFloat(amount) >= bonus.threshold && activeTab === 'deposit' && (
             <View style={styles.bonusBanner}>
-              <Text style={styles.bonusText}>🎉 Bonus 5% : +{Math.floor(parseFloat(amount) * 0.05).toLocaleString()} XAF offerts !</Text>
+              <Text style={styles.bonusText}>🎉 Bonus {bonus.percent}% : +{Math.floor((parseFloat(amount) * bonus.percent) / 100).toLocaleString()} XAF offerts !</Text>
             </View>
           )}
 
