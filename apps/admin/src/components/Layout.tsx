@@ -14,6 +14,7 @@ const navItems = [
   { path: '/finance', label: 'Finance', icon: '💰' },
   { path: '/disputes', label: 'Litiges', icon: '⚖️' },
   { path: '/withdrawals', label: 'Retraits', icon: '💸' },
+  { path: '/announcements', label: 'Annonces', icon: '📣' },
   { path: '/settings', label: 'Paramètres', icon: '⚙️' },
 ];
 

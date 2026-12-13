@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import { Prisma } from '@prisma/client';
+import { audienceCounts, sendAnnouncement, isAudience } from '../services/announcement.service';
 import { prisma } from '../lib/prisma';
 import { authenticate, authorize, AuthRequest, invalidateUserCache } from '../middleware/auth.middleware';
 import { revokeAllSessions } from '../lib/session';
@@ -525,6 +526,66 @@ router.patch('/drivers/:id/numbers', async (req: AuthRequest, res: Response) => 
     res.json({ success: true, data: updated, message: 'Numéros corrigés' });
   } catch {
     res.status(500).json({ success: false, message: 'Erreur' });
+  }
+});
+
+// ========== ANNONCES : notification envoyée à un groupe d'utilisateurs ==========
+// Groupes et effectifs (avec le nombre de personnes joignables par notification sur leur téléphone)
+router.get('/announcements/audiences', async (req: AuthRequest, res: Response) => {
+  try {
+    res.json({ success: true, data: await audienceCounts(req.user!.id) });
+  } catch {
+    res.status(500).json({ success: false, message: 'Erreur' });
+  }
+});
+
+router.get('/announcements', async (_req: AuthRequest, res: Response) => {
+  try {
+    const rows = await prisma.announcement.findMany({ orderBy: { createdAt: 'desc' }, take: 30 });
+    res.json({ success: true, data: rows });
+  } catch {
+    res.status(500).json({ success: false, message: 'Erreur' });
+  }
+});
+
+// Anti double-envoi : un même admin ne peut envoyer qu'une vraie annonce toutes les 20 s
+const lastAnnouncementAt = new Map<string, number>();
+const ANNOUNCEMENT_COOLDOWN_MS = 20_000;
+
+router.post('/announcements', async (req: AuthRequest, res: Response) => {
+  try {
+    const { audience } = req.body || {};
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const body = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
+    if (!isAudience(audience)) {
+      return res.status(400).json({ success: false, message: 'Choisissez à qui envoyer l\'annonce' });
+    }
+    if (title.length < 3 || title.length > 60) {
+      return res.status(400).json({ success: false, message: 'Le titre doit faire entre 3 et 60 caractères' });
+    }
+    if (body.length < 5 || body.length > 400) {
+      return res.status(400).json({ success: false, message: 'Le message doit faire entre 5 et 400 caractères' });
+    }
+
+    const adminId = req.user!.id;
+    if (audience !== 'ME') {
+      const last = lastAnnouncementAt.get(adminId) || 0;
+      const wait = ANNOUNCEMENT_COOLDOWN_MS - (Date.now() - last);
+      if (wait > 0) {
+        return res.status(429).json({ success: false, message: `Patientez ${Math.ceil(wait / 1000)} s avant d'envoyer une autre annonce` });
+      }
+      lastAnnouncementAt.set(adminId, Date.now());
+    }
+
+    const result = await sendAnnouncement({ audience, title, body, adminId });
+    console.log(`[admin] annonce « ${title} » envoyée au groupe ${audience} : ${result.recipients} personne(s), ${result.pushed} notification(s) téléphone`);
+    res.status(201).json({
+      success: true,
+      message: result.recipients === 0 ? 'Aucun destinataire dans ce groupe' : 'Annonce envoyée',
+      data: result,
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error?.message?.startsWith('Trop de destinataires') ? error.message : 'Erreur lors de l\'envoi' });
   }
 });
 

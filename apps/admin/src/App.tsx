@@ -11,6 +11,7 @@ import Vehicles from './pages/Vehicles';
 import Finance from './pages/Finance';
 import Disputes from './pages/Disputes';
 import Withdrawals from './pages/Withdrawals';
+import Announcements from './pages/Announcements';
 import Settings from './pages/Settings';
 import Login from './pages/Login';
 
@@ -41,6 +42,7 @@ export default function App() {
                   <Route path="/finance" element={<Finance />} />
                   <Route path="/disputes" element={<Disputes />} />
                   <Route path="/withdrawals" element={<Withdrawals />} />
+                  <Route path="/announcements" element={<Announcements />} />
                   <Route path="/settings" element={<Settings />} />
                 </Routes>
               </Layout>

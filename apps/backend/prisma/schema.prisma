@@ -743,3 +743,16 @@ model AppSetting {
 
   @@map("app_settings")
 }
+
+// ========== ANNONCES (notifications envoyées par l'admin à un groupe d'utilisateurs) ==========
+model Announcement {
+  id         String   @id @default(uuid())
+  title      String
+  body       String
+  audience   String   // ALL | PASSENGERS | DRIVERS | DRIVERS_PENDING | MERCHANTS | NO_EMAIL | ME
+  recipients Int      @default(0) // personnes qui ont reçu la notification dans l'app
+  pushed     Int      @default(0) // personnes jointes par notification sur leur téléphone
+  sentById   String
+  createdAt  DateTime @default(now())
+  @@map("announcements")
+}
