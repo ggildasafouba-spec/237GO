@@ -12,6 +12,7 @@ import { useAuthStore } from '../store/authStore';
 import { useWalletStore } from '../store/walletStore';
 import Logo from '../components/Logo';
 import { colors, spacing, typography, gradients } from '../theme';
+import api from '../config/api';
 
 
 interface ServiceItem {
@@ -88,6 +89,19 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
   const { balance, loyaltyPoints, fetchBalance, fetchLoyalty } = useWalletStore();
   const insets = useSafeAreaInsets();
 
+  // Pastille de la cloche : nombre de notifications non lues, relu à chaque retour sur l'accueil
+  const [unreadCount, setUnreadCount] = useState(0);
+  useEffect(() => {
+    const refresh = () => {
+      api.get('/users/notifications/unread-count')
+        .then((res) => setUnreadCount(Number(res.data?.data?.unreadCount) || 0))
+        .catch(() => {});
+    };
+    refresh();
+    const unsubscribe = navigation.addListener?.('focus', refresh);
+    return unsubscribe;
+  }, [navigation]);
+
   useEffect(() => {
     fetchBalance();
     fetchLoyalty();
@@ -118,6 +132,20 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
               <Text style={styles.greeting}>{getGreeting()}, {user?.firstName} 👋</Text>
             </View>
           </View>
+          <View style={styles.headerRight}>
+          <TouchableOpacity
+            style={styles.bellButton}
+            onPress={() => navigation.navigate('Notifications')}
+            accessibilityLabel={unreadCount > 0 ? `Notifications, ${unreadCount} non lue${unreadCount > 1 ? 's' : ''}` : 'Notifications'}
+            accessibilityRole="button"
+          >
+            <Text style={styles.bellIcon}>🔔</Text>
+            {unreadCount > 0 && (
+              <View style={styles.bellBadge}>
+                <Text style={styles.bellBadgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
           <TouchableOpacity
             style={styles.profileButton}
             onPress={() => navigation.navigate('Profile')}
@@ -128,6 +156,7 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
               {user?.firstName?.[0]}{user?.lastName?.[0]}
             </Text>
           </TouchableOpacity>
+          </View>
         </View>
 
         {/* Wallet Card dans le header */}
@@ -334,6 +363,39 @@ const styles = StyleSheet.create({
   },
   body: {
     paddingBottom: spacing.lg,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  bellButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bellIcon: {
+    fontSize: 20,
+  },
+  bellBadge: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bellBadgeText: {
+    color: '#fff',
+    fontSize: 10,
+    fontWeight: '800',
   },
   profileButton: {
     width: 48,

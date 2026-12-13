@@ -193,24 +193,48 @@ router.get('/notifications', authenticate, async (req: AuthRequest, res: Respons
     const { page = '1', limit = '30' } = req.query;
     const skip = (parseInt(page as string) - 1) * parseInt(limit as string);
 
-    const notifications = await prisma.notification.findMany({
-      where: { userId: req.user!.id },
-      orderBy: { createdAt: 'desc' },
-      skip,
-      take: parseInt(limit as string),
-    });
+    const take = Math.min(Math.max(parseInt(limit as string) || 30, 1), 100);
+    const [notifications, unreadCount] = await Promise.all([
+      prisma.notification.findMany({
+        where: { userId: req.user!.id },
+        orderBy: { createdAt: 'desc' },
+        skip: Math.max(skip, 0),
+        take,
+      }),
+      prisma.notification.count({ where: { userId: req.user!.id, isRead: false } }),
+    ]);
 
-    res.json({ success: true, data: notifications });
+    res.json({ success: true, data: notifications, unreadCount });
   } catch {
     res.status(500).json({ success: false, message: 'Erreur' });
   }
 });
 
-// Marquer une notification comme lue
+// Nombre de notifications non lues (pastille de la cloche)
+router.get('/notifications/unread-count', authenticate, async (req: AuthRequest, res: Response) => {
+  try {
+    const unreadCount = await prisma.notification.count({ where: { userId: req.user!.id, isRead: false } });
+    res.json({ success: true, data: { unreadCount } });
+  } catch {
+    res.status(500).json({ success: false, message: 'Erreur' });
+  }
+});
+
+// Tout marquer comme lu
+router.patch('/notifications/read-all', authenticate, async (req: AuthRequest, res: Response) => {
+  try {
+    await prisma.notification.updateMany({ where: { userId: req.user!.id, isRead: false }, data: { isRead: true } });
+    res.json({ success: true });
+  } catch {
+    res.status(500).json({ success: false, message: 'Erreur' });
+  }
+});
+
+// Marquer une notification comme lue (seulement les siennes)
 router.patch('/notifications/:id/read', authenticate, async (req: AuthRequest, res: Response) => {
   try {
-    await prisma.notification.update({
-      where: { id: req.params.id },
+    await prisma.notification.updateMany({
+      where: { id: req.params.id, userId: req.user!.id },
       data: { isRead: true },
     });
 
