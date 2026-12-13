@@ -25,7 +25,7 @@ interface EmergencyContact {
   relation?: string;
 }
 
-export default function ProfileScreen({ navigation }: { navigation: any }) {
+export default function ProfileScreen({ navigation, route }: { navigation: any; route?: any }) {
   const { user, logout, updateUser, replaceToken } = useAuthStore();
   const { balance, loyaltyPoints, loyaltyTier } = useWalletStore();
   const safe = useSafeScreen();
@@ -45,6 +45,11 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
   const [newContactPhone, setNewContactPhone] = useState('');
   const [newContactRelation, setNewContactRelation] = useState('');
   const [showAddContact, setShowAddContact] = useState(false);
+
+  // Arrivée depuis le rappel « Sécurisez votre compte » : on ouvre directement la modification
+  useEffect(() => {
+    if (route?.params?.addEmail && !user?.email) setIsEditing(true);
+  }, [route?.params?.addEmail]);
 
   useEffect(() => {
     fetchEmergencyContacts();
@@ -289,13 +294,19 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
             />
             <TextInput
               style={styles.input}
-              placeholder="Email (optionnel)"
+              placeholder={user?.email ? 'Email' : 'Votre email (recommandé)'}
               value={email}
               onChangeText={setEmail}
               keyboardType="email-address"
               autoCapitalize="none"
+              placeholderTextColor={colors.textLight}
               accessibilityLabel="Email"
             />
+            {!user?.email && (
+              <Text style={styles.emailAddHint}>
+                Avec un email, si vous oubliez votre mot de passe, vous recevez le code tout de suite, sans attendre le support.
+              </Text>
+            )}
             {/* Changer un email existant = changer le moyen de récupérer le compte : mot de passe exigé */}
             {emailChanging && (
               <TextInput
@@ -333,6 +344,23 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
           </>
         ) : (
           <View style={styles.infoList}>
+            {/* Rappel : sans email, un mot de passe oublié passe par le support WhatsApp */}
+            {!user?.email && (
+              <View style={styles.emailBanner}>
+                <Text style={styles.emailBannerTitle}>📧 Sécurisez votre compte</Text>
+                <Text style={styles.emailBannerText}>
+                  Ajoutez votre email : si vous oubliez votre mot de passe, le code arrive tout de suite. Sans email, il faut écrire au support WhatsApp et attendre.
+                </Text>
+                <TouchableOpacity
+                  style={styles.emailBannerBtn}
+                  onPress={() => setIsEditing(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Ajouter mon email"
+                >
+                  <Text style={styles.emailBannerBtnText}>Ajouter mon email</Text>
+                </TouchableOpacity>
+              </View>
+            )}
             <View style={styles.infoRow}>
               <Text style={styles.infoLabel}>Nom</Text>
               <Text style={styles.infoValue}>{user?.firstName} {user?.lastName}</Text>
@@ -626,6 +654,19 @@ const styles = StyleSheet.create({
   contactIntro: { fontSize: typography.sm, color: colors.textSecondary, lineHeight: 20, marginBottom: spacing.md },
   fieldLabel: { fontSize: typography.sm, fontWeight: '700', color: colors.text, marginBottom: spacing.xs },
   fieldHint: { fontSize: typography.xs, color: colors.textSecondary, marginTop: -spacing.xs, marginBottom: spacing.sm },
+  emailAddHint: { fontSize: typography.xs, color: colors.textSecondary, marginTop: -spacing.xs, marginBottom: spacing.sm },
+  emailBanner: {
+    backgroundColor: '#FFF8E1',
+    borderWidth: 1,
+    borderColor: '#FFE082',
+    borderRadius: 12,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  emailBannerTitle: { fontSize: typography.sm, fontWeight: '800', color: colors.text, marginBottom: 2 },
+  emailBannerText: { fontSize: typography.xs, color: colors.textSecondary, lineHeight: 17 },
+  emailBannerBtn: { backgroundColor: colors.primary, borderRadius: 10, paddingVertical: spacing.sm, alignItems: 'center', marginTop: spacing.sm },
+  emailBannerBtnText: { color: '#fff', fontWeight: '800', fontSize: typography.sm },
   labelSmall: { fontSize: typography.xs, color: colors.textSecondary, marginTop: spacing.sm, marginBottom: spacing.xs },
   languageRow: { flexDirection: 'row', marginBottom: spacing.md },
   langChip: {

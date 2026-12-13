@@ -161,7 +161,7 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
       {!user?.email && (
         <TouchableOpacity
           style={styles.emailReminder}
-          onPress={() => navigation.navigate('Profile')}
+          onPress={() => navigation.navigate('Profile', { addEmail: true })}
           accessibilityRole="button"
           accessibilityLabel="Ajouter un email pour sécuriser votre compte"
         >

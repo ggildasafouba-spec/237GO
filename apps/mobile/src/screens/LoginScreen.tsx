@@ -311,11 +311,19 @@ export default function LoginScreen({ navigation }: { navigation: any }) {
                 placeholderTextColor={colors.textLight}
                 accessibilityLabel="Adresse email"
               />
-              <Text style={styles.accountTypeHint}>
-                {isInternational
-                  ? '📧 Depuis l\'étranger, l\'email permet de récupérer votre compte (le SMS international n\'est pas toujours fiable).'
-                  : '📧 Recommandé : ajoutez un email pour pouvoir récupérer votre compte si vous oubliez votre mot de passe.'}
-              </Text>
+              {/* Message bien visible : sans email, un mot de passe oublié passe par le support WhatsApp */}
+              <View style={styles.emailHintBox}>
+                <Text style={styles.emailHintTitle}>
+                  {isInternational || accountType !== 'PASSENGER' ? '📧 Email obligatoire' : '📧 Ajoutez votre email (recommandé)'}
+                </Text>
+                <Text style={styles.emailHintText}>
+                  {isInternational
+                    ? 'Depuis l\'étranger, l\'email permet de récupérer votre compte (le SMS international n\'est pas toujours fiable).'
+                    : accountType !== 'PASSENGER'
+                      ? 'Il protège votre compte et vos gains : c\'est par email que vous récupérez votre compte.'
+                      : 'Avec un email, si vous oubliez votre mot de passe, le code arrive tout de suite. Sans email, il faudra écrire au support WhatsApp et attendre une réponse.'}
+                </Text>
+              </View>
 
               {/* Choix du type de compte */}
               <Text style={styles.accountTypeLabel}>Je m'inscris en tant que</Text>
@@ -682,6 +690,25 @@ const styles = StyleSheet.create({
   accountTypeTextActive: {
     color: colors.primary,
     fontWeight: '800',
+  },
+  emailHintBox: {
+    backgroundColor: '#FFF8E1',
+    borderWidth: 1,
+    borderColor: '#FFE082',
+    borderRadius: 10,
+    padding: spacing.sm,
+    marginBottom: spacing.md,
+  },
+  emailHintTitle: {
+    fontSize: typography.sm,
+    fontWeight: '800',
+    color: colors.text,
+    marginBottom: 2,
+  },
+  emailHintText: {
+    fontSize: typography.xs,
+    color: colors.textSecondary,
+    lineHeight: 17,
   },
   accountTypeHint: {
     fontSize: typography.xs,
