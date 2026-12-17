@@ -29,6 +29,7 @@ import { deletionBlockers, anonymizeAccount, MIN_WITHDRAWAL } from '../lib/accou
 import { TERMS_VERSION } from '../lib/legal';
 import { invalidateUserCache } from '../middleware/auth.middleware';
 import rateLimit from 'express-rate-limit';
+import { normalizePhone, phoneVariants } from '../lib/phone';
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 
@@ -53,7 +54,7 @@ router.post(
   '/register',
   [
     // Accepte un numéro camerounais (6XXXXXXXX) OU un numéro international (+indicatif...)
-    body('phone').matches(/^(6[0-9]{8}|\+[1-9][0-9]{6,14})$/).withMessage('Numéro invalide. Format camerounais 6XXXXXXXX ou international +...'),
+    body('phone').customSanitizer((v) => normalizePhone(v)).matches(/^(6[0-9]{8}|\+[1-9][0-9]{6,14})$/).withMessage('Numéro invalide. Format camerounais 6XXXXXXXX ou international +...'),
     body('firstName').trim().notEmpty().withMessage('Prénom requis'),
     body('lastName').trim().notEmpty().withMessage('Nom requis'),
     body('password').isString().withMessage('Mot de passe requis'),
@@ -89,8 +90,8 @@ router.post(
         throw new AppError('Un email est obligatoire pour les comptes chauffeur et marchand', 400);
       }
 
-      // Vérifier si le numéro existe déjà
-      const existingUser = await prisma.user.findUnique({ where: { phone } });
+      // Vérifier si le numéro existe déjà (sous toutes ses écritures : 690…, +237 690…, etc.)
+      const existingUser = await prisma.user.findFirst({ where: { phone: { in: phoneVariants(phone) } } });
       if (existingUser) {
         throw new AppError('Ce numéro de téléphone est déjà enregistré', 409);
       }
@@ -142,6 +143,15 @@ router.post(
       if (error instanceof AppError) {
         return res.status(error.statusCode).json({ success: false, message: error.message });
       }
+      // Deux inscriptions envoyées en même temps avec le même numéro ou le même email : la base
+      // refuse la seconde (index unique). On répond comme pour un doublon normal, pas par une erreur.
+      if ((error as any)?.code === 'P2002') {
+        const target = String((error as any)?.meta?.target ?? '');
+        return res.status(409).json({
+          success: false,
+          message: target.includes('email') ? 'Cet email est déjà utilisé' : 'Ce numéro de téléphone est déjà enregistré',
+        });
+      }
       return res.status(500).json({ success: false, message: 'Erreur lors de l\'inscription' });
     }
   }
@@ -173,7 +183,7 @@ router.post(
       const isEmail = rawId.includes('@');
       const user = isEmail
         ? await prisma.user.findUnique({ where: { email: rawId.toLowerCase() } })
-        : await prisma.user.findUnique({ where: { phone: rawId } });
+        : await prisma.user.findFirst({ where: { phone: { in: phoneVariants(rawId) } } });
 
       if (!user) {
         throw new AppError('Identifiant ou mot de passe incorrect', 401);
@@ -296,7 +306,7 @@ async function findUserByIdentifier(rawId: string) {
   if (id.includes('@')) {
     return prisma.user.findUnique({ where: { email: id.toLowerCase() } });
   }
-  return prisma.user.findUnique({ where: { phone: id } });
+  return prisma.user.findFirst({ where: { phone: { in: phoneVariants(id) } } });
 }
 
 // Mot de passe oublié — le code part par email (ou SMS), sinon le support WhatsApp prend le relais.

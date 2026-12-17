@@ -70,7 +70,9 @@ export default function LoginScreen({ navigation }: { navigation: any }) {
   // - International : indicatif pays + numéro local (sans le +237), chiffres uniquement après le +
   const buildFullPhone = () => {
     if (!isInternational) return phone.trim();
-    const local = phone.replace(/\D/g, ''); // garder seulement les chiffres du numéro local
+    // chiffres seulement, sans le « 0 » national de tête (06 50… devient 6 50…) : sinon la même personne
+    // pouvait créer deux comptes avec le même numéro écrit de deux façons
+    const local = phone.replace(/\D/g, '').replace(/^0+/, '');
     return `${countryDialCode}${local}`;
   };
 
